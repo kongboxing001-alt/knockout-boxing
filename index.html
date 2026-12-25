@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knockout Boxing 3D</title>
+<script src="https://www.youtube.com/game_api/v1"></script>
+<link rel="preload" href="assets/body.bin" as="fetch" crossorigin>
+<link rel="preload" href="assets/head.bin" as="fetch" crossorigin>
+<link rel="preload" href="assets/glove_l.bin" as="fetch" crossorigin>
+<link rel="preload" href="assets/glove_r.bin" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="ring" aria-label="Boxing ring"></canvas>
+<div id="flash"></div>
+<header>
+  <div class="side"><div class="bar red" id="meBar" role="progressbar" aria-label="JABBO"><i></i><b></b></div><span>JABBO</span></div>
+  <div class="count"><strong id="kos">0</strong><span>K.O.</span></div>
+  <div class="side foe"><div class="bar blue" id="foeBar" role="progressbar" aria-label="Opponent"><i></i><b></b></div><span id="foeName">BLITZ</span></div>
+</header>
+<div id="shout" aria-live="polite"></div>
+<div id="hint"></div>
+<section id="over" hidden>
+  <div id="score"></div><p id="line"></p><p id="next"></p>
+  <button id="up"><b id="upTitle"></b><span id="upText"></span></button>
+  <button id="again"></button>
+</section>
+<div id="paused" hidden></div>
+<div id="loading">JABBO</div>
+<script src="game.js"></script>
+</body>
+</html>
