@@ -60,7 +60,7 @@ class Fight {
     this.rnd = dice(seed); this.first = start; this.who = who; this.extra = extra; this.foe = opponent(start, who, extra); this.time = 0; this.kos = 0; this.over = false; this.warned = null; this.events = [{ t: 'arrives' }];
     this.teachDuck = false; this.waiting = false; this.waited = 0;
     this.queue = []; this.strike = null; this.nextAttack = 1.1; this.landed = []; this.taken = 0; this.buffered = null; this.counterUntil = -1; this.counterFresh = false;
-    this.wantsBlock = false; this.slowLeft = 0; this.slowRate = 1; this.nextFoeAt = null; this.recent = []; this.blockEnds = 0;
+    this.wantsBlock = false; this.slowLeft = 0; this.slowRate = 1; this.nextFoeAt = null; this.recent = []; this.blockEnds = 0; this.guard = 0;
     this.player = { hp: 100, full: 100, s: 'ready', track: new Track(at(pose('GU'), -.62)), home: -.62, flying: false };
     this.rival = { hp: this.foe.hp, full: this.foe.hp, s: 'ready', track: new Track(at(this.him('OPEN'), .62)), home: .62, flying: false };
   }
@@ -69,10 +69,11 @@ class Fight {
   say(t, o) { this.events.push({ t, ...o }); }
 
   // what the player does
-  punch(m) {
+  /// `lead`: how long the thumb was already on the glass; the punch lands that much sooner.
+  punch(m, lead = 0) {
     const p = this.player, t = this.time; if (this.over || p.s === 'down') return;
     if (this.waiting) this.goOn();
-    if (p.s === 'ready' || p.s === 'block' || (p.s === 'punch' && t >= p.free)) return this.begin(m);
+    if (p.s === 'ready' || p.s === 'block' || (p.s === 'punch' && t >= p.free)) return this.begin(m, lead);
     if (p.s === 'duck') { if (t > p.from + .16 && !(this.warned && this.warned.contact <= p.to)) return this.begin(m); this.buffered = [m, t + .6]; return; }   // stay down until his punch has passed
     this.buffered = [m, t + .28];
   }
@@ -90,8 +91,8 @@ class Fight {
     if (!on && p.s === 'block') { p.s = 'ready'; p.track.play(this.time, [[.14, at(pose('GU'), p.home), 'smooth']]); }
   }
   startBlock() { const p = this.player; if (this.waiting) this.goOn(); p.s = 'block'; p.track.play(this.time, [[.08, at(pose('BLK'), p.home), 'out']]); }
-  begin(m) {
-    const s = MOVES[m], p = this.player, r = this.rival, t = this.time; if (r.s === 'down' || r.s === 'arriving') return;
+  begin(m, lead = 0) {
+    const s0 = MOVES[m], early = Math.min(Math.max(0, lead), .045), s = { ...s0, contact: s0.contact - early, free: s0.free - early, end: s0.end - early }, p = this.player, r = this.rival, t = this.time; if (r.s === 'down' || r.s === 'arriving') return;
     this.buffered = null;
     // does he see it coming? The same punch again and again is easy to read.
     this.recent = [...this.recent, m].slice(-4); let same = 0; for (let i = this.recent.length - 1; i >= 0 && this.recent[i] === m; i--) same++;
@@ -128,7 +129,7 @@ class Fight {
     this.think();
   }
   settle() {
-    const p = this.player, r = this.rival, t = this.time;
+    const p = this.player, r = this.rival, t = this.time; if (p.s !== 'block') this.guard = Math.max(0, this.guard - 1 / 120);          // arms rest while they are down
     if ((p.s === 'punch' && p.done && t >= p.end) || (p.s === 'duck' && t >= p.to)) p.s = 'ready'; else if (p.s === 'stunned' && t >= p.until) { p.s = 'ready'; p.flying = false; }
     if (p.s === 'ready' && this.wantsBlock) this.startBlock();
     if ((r.s === 'punch' && r.done && t >= r.end) || ((r.s === 'stunned' || r.s === 'open') && t >= r.until) || (r.s === 'block' && t >= this.blockEnds)) r.s = 'ready';
@@ -171,7 +172,9 @@ class Fight {
       r.track.play(t, [[.16, at(miss, x - .05, -.03, reach.z), 'out'], [.62, at(miss, x - .03, -.02, reach.z), 'line'], [.95, at(this.him('OPEN'), r.home), 'smooth']]);
       r.s = 'open'; r.until = t + .95; this.counterUntil = t + 1.15; this.counterFresh = true; this.taken = 0; this.nextAttack = t + 1.3; this.slowLeft = .45; this.slowRate = .35; return this.say('dodged');
     }
-    if (p.s === 'block') { p.hp = Math.max(1, p.hp - this.foe.damage * .15); p.home -= .05; r.home -= .05; p.track.play(t, [[.07, at(pose('BLK'), p.home), 'out']]); this.say('hit', { mine: false, move: m, power: .5, blocked: true }); return this.freeze(.03); }
+    // arms get tired: the third punch in a row on the same guard goes through
+    const through = p.s === 'block' && this.guard > 1.5; if (through) { this.guard = 0; this.say('broken'); }
+    if (p.s === 'block' && !through) { this.guard++; p.hp = Math.max(1, p.hp - this.foe.damage * .15); p.home -= .05; r.home -= .05; p.track.play(t, [[.07, at(pose('BLK'), p.home), 'out']]); this.say('hit', { mine: false, move: m, power: .5, blocked: true, guard: this.guard }); return this.freeze(.03); }
     p.hp -= this.foe.damage * (.75 + .35 * s.power); this.landed = []; this.buffered = null; this.say('hit', { mine: false, move: m, power: s.power, blocked: false }); this.freeze(.09);
     if (p.hp <= 0) { p.hp = 0; return this.lose(); }
     const x = p.home -= .07, react = pose(s.react); p.track.play(t, [[.06, at(react, x + .03), 'out'], [.24, at(having(react, K.sq, 1), x), 'line'], [.42, at(pose('GU'), x), 'smooth']]); p.s = 'stunned'; p.until = t + .30;
@@ -303,6 +306,12 @@ function inflate(z) {
   }
   return out.slice(0, n);
 }
+/// The same body with far fewer triangles, for shadows and slow phones: all corners inside one small cell become one of them.
+function fewer(d, cell) {
+  const k = d.size * 65535 ** -1 / cell, { stride: s, data, index } = d, v = new DataView(data.buffer, data.byteOffset), first = new Map(), to = new Uint16Array(d.n), out = new Uint16Array(index.length); let n = 0;
+  for (let i = 0; i < d.n; i++) { const o = i * s, q = c => Math.floor(v.getUint16(o + c, true) * k), paint = [12, 13, 14].reduce((a, c) => a * 2 + (data[o + c] > 127 ? 1 : 0), 0), key = ((q(0) * 512 + q(2)) * 512 + q(4)) * 128 + paint * 16 + (d.skinned ? data[o + 16] : 0); if (!first.has(key)) first.set(key, i); to[i] = first.get(key); }
+  for (let i = 0; i < index.length; i += 3) { const a = to[index[i]], b = to[index[i + 1]], c = to[index[i + 2]]; if (a !== b && b !== c && a !== c) { out[n++] = a; out[n++] = b; out[n++] = c; } } return out.slice(0, n);
+}
 /// Undoes tools/pack.py.
 async function model(name) {
   const raw = await unzip(await bytes(name + '.bin')), v = new DataView(raw.buffer, raw.byteOffset), n = v.getInt32(0, true), m = v.getInt32(4, true), skinned = v.getInt32(8, true) === 1;
@@ -432,12 +441,14 @@ class Stage {
     this.models[n] = d; if (this.lost) return; const gl = this.gl, vao = gl.createVertexArray(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, d.data, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.index, gl.STATIC_DRAW);
     for (const [i, c, t, norm, o] of [[0, 3, gl.UNSIGNED_SHORT, true, 0], [1, 3, gl.BYTE, true, 8], [2, 4, gl.UNSIGNED_BYTE, true, 12]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, c, t, norm, d.stride, o); }
     if (d.skinned) { gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, d.stride, 16); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, d.stride, 20); }
-    gl.bindVertexArray(null); this.gpu[n] = { vao, count: d.m, low: d.low, size: d.size };
+    // two lighter versions behind the full one: [0] full, [1] for slow phones, [2] for the shadow
+    const levels = [[0, d.m]]; if (d.m > 9000) { d.less ??= [{ head: .006, body: .014 }[n] ?? .011, .021].map(c => fewer(d, c)); let at = d.index.byteLength; gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, at + d.less.reduce((a, l) => a + l.byteLength, 0), gl.STATIC_DRAW); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, d.index); for (const l of d.less) { gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, at, l); levels.push([at, l.length]); at += l.byteLength; } }
+    gl.bindVertexArray(null); this.gpu[n] = { vao, levels, low: d.low, size: d.size };
   }
 
   meet(o) { this.foe.paint(o.skin, o.gear, [.80, .80, .82]); this.foe.last = null; }
   react(e) {
-    if (e.t !== 'hit') return; const to = e.mine ? this.foe : this.me, from = e.mine ? this.me : this.foe, fist = from.rig.fists[REAR[e.move] ? 1 : 0], p = e.blocked ? fist : mul(add(to.rig.headAt, fist), .5);
+    if (e.t !== 'hit') return; if (e.guard) this.flashMe = .3 * e.guard; const to = e.mine ? this.foe : this.me, from = e.mine ? this.me : this.foe, fist = from.rig.fists[REAR[e.move] ? 1 : 0], p = e.blocked ? fist : mul(add(to.rig.headAt, fist), .5);
     this.hitAt = p; if (e.blocked) this.shake = Math.max(this.shake, .3); else {
       this.shake = Math.max(this.shake, e.power * (e.mine ? 1.05 : 1.3)); this.kick = e.power * (e.mine ? 1 : -.6); if (e.mine) this.flashFoe = 1; else this.flashMe = 1;
       this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock; this.boom = [...add(p, mul(unit(sub(this.eye, p)), .12)), heavy ? .85 : .45];
@@ -473,7 +484,7 @@ class Stage {
   }
   /// Sharp on every screen; a slow phone gets fewer pixels before it gets fewer pictures a second.
   fit(real) {
-    if (real) { this.slow = this.slow * .97 + real * .03; if (++this.count > 90 && !this.settled) {
+    if (real) { this.slow = this.slow * .97 + real * .03; if (++this.count > (this.slow > .028 ? 40 : 90) && !this.settled) {
       if (this.before && this.slow > this.before * .92) { this.quality = this.was; this.settled = true; }        // fewer pixels did not help (a screen held at 30 pictures a second): back to sharp
       else if (this.slow > .0215 && this.rich) this.rich = false;           // simple shadows and skin first
       else if (this.slow > .0215 && this.quality > .55) { this.before = this.slow; this.was = this.quality; this.quality *= .82; } else this.before = 0; this.count = 0; } } else this.count = 0;
@@ -512,7 +523,7 @@ class Stage {
     for (const [a, c, d, e] of this.motes) { const q = this.clock * (.02 + e * .03); sparks.push([[a * 5 - 2.5 + .2 * Math.sin(q * 9 + e * 6), .3 + (c + q) % 1 * 2.3, d * 5 - 2.6], x, y, .018, .018, [1, .85, .6, .10 + .14 * e]]); } this.quad(1, null, dust); this.quad(5, null, drops); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); this.quad(1, null, sparks);
     const q = 1 - (this.clock - this.burstAt) * 9; if (q > 0) { gl.disable(gl.DEPTH_TEST); this.quad(3, this.tex.star, [[this.burst, x, y, .8 * this.burstSize, .8 * this.burstSize, [...this.burstTint, q]]]); } gl.depthMask(true); gl.bindVertexArray(null);
   }
-  model(n, m) { const g = this.gpu[n], gl = this.gl, u = this.now.u; if (!g) return; gl.uniform1i(u.skinned, m ? 0 : 1); if (m) gl.uniformMatrix4fv(u.m, false, m); gl.uniform3fv(u.low, g.low); gl.uniform1f(u.size, g.size); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0); }
+  model(n, m) { const g = this.gpu[n], gl = this.gl, u = this.now.u; if (!g) return; gl.uniform1i(u.skinned, m ? 0 : 1); if (m) gl.uniformMatrix4fv(u.m, false, m); gl.uniform3fv(u.low, g.low); gl.uniform1f(u.size, g.size); gl.bindVertexArray(g.vao); const [at, count] = g.levels[this.now === this.dark ? 2 : this.rich ? 0 : 1] ?? g.levels[0]; gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at); }
   /// Flat pieces: centre, direction right, direction up, width, height, colour.
   quad(kind, tex, list) {
     if (!list.length) return; const gl = this.gl, d = new Float32Array(list.length * 54); let o = 0;
@@ -576,11 +587,11 @@ class Sound {
 // main.js
 // Connects thumbs, rules, picture and sound. The fight starts as soon as the two boxers are loaded: no menu, no login.
 const TEXT = {
-  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', watch: 'LEARN 3 REAL COMBOS WITH JABBO', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
-  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', watch: '看 Jabbo 教 3 个实战组合', paused: '已暂停', broken: '这台设备无法显示游戏。' },
+  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', broken: 'GUARD DOWN!', upper: 'SWIPE UP: UPPERCUT', upperKey: 'PRESS ↑: UPPERCUT', hold: 'HOLD', guard: 'HOLD TO BLOCK', guardKey: 'HOLD SPACE TO BLOCK', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', watch: 'LEARN 3 REAL COMBOS WITH JABBO', paused: 'PAUSED', unable: 'This device cannot show the fight.' },
+  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', broken: '防守被打穿！', upper: '上滑出勾拳', upperKey: '按 ↑ 出勾拳', hold: '按住', guard: '按住屏幕防守', guardKey: '按住空格防守', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', watch: '看 Jabbo 教 3 个实战组合', paused: '已暂停', unable: '这台设备无法显示游戏。' },
 };
-TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', watch: '看 Jabbo 教 3 個實戰組合', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
-let T = TEXT.en;
+TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', broken: '防守被打穿！', upper: '上滑出勾拳', upperKey: '按 ↑ 出勾拳', hold: '按住', guard: '按住螢幕防守', guardKey: '按住空白鍵防守', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', watch: '看 Jabbo 教 3 個實戰組合', paused: '已暫停', unable: '這台裝置無法顯示遊戲。' };
+let T = TEXT.en; const today = () => Math.floor(Date.now() / 864e5);
 const $ = id => document.getElementById(id), set = (id, s) => { const e = $(id); if (e.textContent !== String(s)) e.textContent = s; }, query = new URLSearchParams(YT.inside ? '' : location.search), sound = new Sound();
 const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -589,11 +600,11 @@ const game = {
   begin() {
     Object.assign(stage, { side: 0, mid: 0, shake: 0, parts: [] }); this.row = 0; set('viewText', T.view);                              // straight back to the fighting view
     this.fight = new Fight(undefined, YT.inside ? 0 : Number(query.get('foe') ?? 0), this.data.who, this.data.extra); this.fight.teachDuck = this.data.learned === 0; this.revived = false; this.thud = null; this.newBest = false; this.before = this.data.best; $('over').hidden = true; $('shout').textContent = '';
-    this.show(this.data.learned === 0 ? 'tap' : this.data.learned === 1 ? 'combo' : null, this.data.learned === 0 ? Infinity : 5); if (query.has('bot')) this.bot = new Bot(.9, 5);
+    this.show(['tap', 'combo', 'upper', 'guard'][this.data.learned] ?? null, this.data.learned === 0 ? Infinity : 5); if (query.has('bot')) this.bot = new Bot(.9, 5);
   },
   show(h, seconds = Infinity) {
     this.hintEnds = this.now + seconds; if (h === this.hint) return; this.hint = h; const e = $('hint'); e.className = h ?? ''; const b = (n, t, c) => `<div class="step ${c}"><b>${n}</b><span>${t}</span></div>`;
-    e.innerHTML = h === 'tap' ? `<div class="row"><div class="dot red">${T.left}</div><div class="dot blue">${T.right}</div></div><p>${this.mouse ? T.click : T.tap}</p>` : h === 'duck' ? `<div class="arrow">${arrow}</div><p>${this.mouse ? T.duckKey : T.duck}</p>` : h === 'combo' ? `<div class="row">${b(1, T.left, 'red')}${b(2, T.right, 'blue')}${b(3, T.swipe + ' →', 'red')}</div>` : '';
+    e.innerHTML = h === 'tap' ? `<div class="row"><div class="dot red">${T.left}</div><div class="dot blue">${T.right}</div></div><p>${this.mouse ? T.click : T.tap}</p>` : h === 'duck' ? `<div class="arrow">${arrow}</div><p>${this.mouse ? T.duckKey : T.duck}</p>` : h === 'upper' ? `<div class="arrow up">${arrow}</div><p>${this.mouse ? T.upperKey : T.upper}</p>` : h === 'guard' ? `<div class="row"><div class="dot red hold">${T.hold}</div></div><p>${this.mouse ? T.guardKey : T.guard}</p>` : h === 'combo' ? `<div class="row">${b(1, T.left, 'red')}${b(2, T.right, 'blue')}${b(3, T.swipe + ' →', 'red')}</div>` : '';
   },
   say(s, kind = '', seconds = .8, small = '') { const e = $('shout'); e.className = ''; e.textContent = s; if (small) { const i = document.createElement('small'); i.textContent = small; e.append(i); } void e.offsetWidth; e.className = 'on ' + kind; this.shoutEnds = this.now + seconds; },
   frame(t) {
@@ -602,21 +613,24 @@ const game = {
   draw(dt, real) {
     const f = this.fight, e = f.events; f.events = []; if (e.some(x => x.t === 'arrives')) stage.meet(f.foe); stage.show(f, dt, real); for (const x of e) { stage.react(x); this.handle(x); }
     if (this.thud !== null && f.time >= this.thud) { this.thud = null; stage.thud(f.over ? stage.me : stage.foe); sound.play('thud'); }
-    for (const [id, b] of [['me', f.player], ['foe', f.rival]]) { const v = Math.max(0, b.hp / b.full); if (this[id] !== v) { this[id] = v; $(id + 'Bar').style.setProperty('--v', v); $(id + 'Bar').setAttribute('aria-valuenow', Math.round(v * 100)); } }
+    for (const [id, b] of [['me', f.player], ['foe', f.rival]]) { const v = Math.max(0, b.hp / b.full); if (this[id] !== v) { this[id] = v; $(id + 'Bar').style.setProperty('--v', v); $(id + 'Bar').setAttribute('aria-valuenow', Math.round(v * 100)); $(id + 'Bar').classList.toggle('danger', v > 0 && v <= .3); } }
     if (this.now > this.shoutEnds) $('shout').className = ''; if (f.waiting) this.show('duck'); else if (this.hint === 'duck' || (this.hint && this.now > this.hintEnds)) this.show(null);
   },
   handle(e) {
     const f = this.fight, d = this.data;
     if (e.t === 'whoosh') sound.play('whoosh', .35); else if (e.t === 'warn') sound.play('whoosh', .12);
-    else if (e.t === 'hit') { const heavy = e.power > 1; if (e.blocked) sound.play('block', .7); else { sound.play('hit', heavy ? .8 : .9, heavy ? .85 : 1.12); if (heavy) { sound.play('heavy', 1); sound.play('thud', .45, 1.3); } this.flash(e.mine ? heavy ? 'strong' : '' : 'hurt'); } this.struck(e); if (e.mine && this.hint === 'tap') this.show(null); }
+    else if (e.t === 'hit') { const heavy = e.power > 1; if (e.blocked) sound.play('block', .7); else { sound.play('hit', heavy ? .8 : .9, heavy ? .85 : 1.12); if (heavy) { sound.play('heavy', 1); sound.play('thud', .45, 1.3); } this.flash(e.mine ? heavy ? 'strong' : '' : 'hurt'); } this.struck(e); if (e.mine && this.hint === 'tap') this.show(null); if (e.mine && /upper/i.test(e.move)) this.learn(2, 'upper'); if (!e.mine && e.blocked) this.learn(3, 'guard'); }
+    else if (e.t === 'broken') { this.say(T.broken, '', 1); sound.play('heavy', .8, .8); }
     else if (e.t === 'dodged') { sound.play('dodge', .6); if (d.learned === 0) { d.learned = 1; this.save(); } this.say(T.back, 'gold', .7); }
     else if (e.t === 'counter') this.say(T.counter, 'gold');
     else if (e.t === 'combo') { this.say(e.name + '!', 'gold big', .9); if (e.name === '1-2-3' && d.learned === 1) { d.learned = 2; this.save(); if (this.hint === 'combo') this.show(null); } }
     else if (e.t === 'knockout') { set('kos', f.kos); this.say('K.O.', 'big', 1.7); sound.play('bell'); stage.blood(stage.foe.rig.headAt, 1, 16); this.thud = f.time + .85; if (f.kos > d.best && !this.bot) { d.best = f.kos; this.newBest = true; this.save(); YT.score(d.best); } }
     else if (e.t === 'lost') { this.thud = f.time + .8; this.overAt = this.now; this.show(null); sound.play('bell'); stage.blood(stage.me.rig.headAt, -1, 14); this.lost(); }
-    else if (e.t === 'arrives') { set('foeName', f.foe.name); set('kos', f.kos); if (f.kos) { this.say(T.level(f.foe.level), '', 1.1, T.returns(f.foe.name)); if (d.learned === 1) this.show('combo', 6); } }
+    else if (e.t === 'arrives') { set('foeName', f.foe.name); set('kos', f.kos); if (f.kos) { this.say(T.level(f.foe.level), '', 1.1, T.returns(f.foe.name)); const next = [null, 'combo', 'upper', 'guard'][d.learned]; if (next) this.show(next, 6); } }
     else if (e.t === 'bell') sound.play('bell', .5);
   },
+  /// One control after another is shown until it has been used once.
+  learn(n, hint) { const d = this.data; if (d.learned !== n) return; d.learned = n + 1; this.save(); if (this.hint === hint) this.show(null); },
   /// Every punch that lands says so: a number where it hit, the bar jumps, the phone buzzes.
   struck(e) {
     const f = this.fight; if (!e.blocked) { const b = $(e.mine ? 'foeBar' : 'meBar'); b.classList.remove('struck'); void b.offsetWidth; b.classList.add('struck'); try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(e.power > 1 || !e.mine ? 40 : 18); } catch { } }
@@ -633,7 +647,7 @@ const game = {
     const f = this.fight, d = this.data, last = (d.who + f.foe.level - 1) % BOXERS; let w = (last + 1) % BOXERS; if (w === d.who) w = (w + 1) % BOXERS; d.who = w; d.extra = nextExtra(d.extra); this.save(); set('score', f.kos); set('line', this.newBest ? T.best : T.more(this.before + 1 - f.kos)); { const n = 1 + Math.min(4, Math.floor(d.extra / .4)); set('next', T.next('★'.repeat(n) + '☆'.repeat(5 - n))); } set('upTitle', T.up); set('upText', T.ad); set('again', T.again); set('watch', '▶ ' + T.watch); $('watch').hidden = !YT.canWatch(); $('up').hidden = this.revived || !YT.canReward(); $('over').hidden = false; $('up').disabled = $('again').disabled = $('watch').disabled = true;
     setTimeout(() => { if (!this.busy) $('up').disabled = $('again').disabled = $('watch').disabled = false; }, 600);                // so that fast thumbs do not press a button by accident
   },
-  save() { YT.save({ v: 1, best: this.data.best, learned: this.data.learned, who: this.data.who, extra: this.data.extra, cam: this.data.cam }); },
+  save() { YT.save({ v: 1, best: this.data.best, learned: this.data.learned, who: this.data.who, extra: this.data.extra, cam: this.data.cam, slow: !stage || stage.rich ? 0 : Math.round(stage.quality * 100) / 100, slowDay: this.slowDay ?? today() }); },
   async again() { if (this.busy || !this.fight.over) return; this.lock(true); await YT.between(); this.lock(false); this.begin(); },
   async getUp() { if (this.busy || !this.fight.over || this.revived) return; this.lock(true); const ok = await YT.reward(); this.lock(false); if (!ok) return; this.revived = true; this.thud = null; $('over').hidden = true; this.fight.getUp(); },
   lock(b) { this.busy = b; $('up').disabled = $('again').disabled = $('watch').disabled = b; },
@@ -641,16 +655,16 @@ const game = {
   resume() { this.paused = false; $('paused').hidden = true; sound.hold(false); this.go(); },
   go() { if (this.running || this.paused || !this.fight) return; this.running = true; this.last = undefined; requestAnimationFrame(t => this.frame(t)); },
   // thumbs
-  punch(left) { this.fight?.punch(left ? 'jab' : 'cross'); },
-  upper() { const p = this.fight.player, rear = p.s === 'punch' && ['cross', 'rearHook', 'rearUpper'].includes(p.move); this.fight.punch(rear ? 'upper' : 'rearUpper'); },
-  swipe(x, y) { const f = this.fight; if (!f) return; if (Math.abs(x) > Math.abs(y)) f.punch(x > 0 ? 'hook' : 'rearHook'); else if (y > 0) f.duck(); else this.upper(); },
+  punch(left, lead) { this.fight?.punch(left ? 'jab' : 'cross', lead); },
+  upper(lead) { const p = this.fight.player, rear = p.s === 'punch' && ['cross', 'rearHook', 'rearUpper'].includes(p.move); this.fight.punch(rear ? 'upper' : 'rearUpper', lead); },
+  swipe(x, y, lead) { const f = this.fight; if (!f) return; if (Math.abs(x) > Math.abs(y)) f.punch(x > 0 ? 'hook' : 'rearHook', lead); else if (y > 0) f.duck(); else this.upper(lead); },
 };
 
 function controls() {
   const c = $('ring'), fingers = new Map(); let blocker = null; const stop = id => { if (blocker === id) { blocker = null; game.fight?.block(false); } };
-  c.addEventListener('pointerdown', e => { if (e.button > 0) return; e.preventDefault(); sound.wake(); game.mouse = e.pointerType === 'mouse'; try { c.setPointerCapture(e.pointerId); } catch { } const f = { x: e.clientX, y: e.clientY, used: false }; fingers.set(e.pointerId, f); setTimeout(() => { if (fingers.get(e.pointerId) === f && !f.used && blocker === null) { f.used = true; blocker = e.pointerId; game.fight?.block(true); } }, 170); });
-  c.addEventListener('pointermove', e => { const f = fingers.get(e.pointerId); if (!f || (f.used && blocker !== e.pointerId)) return; const x = e.clientX - f.x, y = e.clientY - f.y; if (Math.hypot(x, y) > 24) { f.used = true; stop(e.pointerId); game.swipe(x, y); } });
-  c.addEventListener('pointerup', e => { sound.wake(); const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (blocker === e.pointerId) stop(e.pointerId); else if (f && !f.used) game.punch(f.x < c.clientWidth / 2); });
+  c.addEventListener('pointerdown', e => { if (e.button > 0) return; e.preventDefault(); sound.wake(); game.mouse = e.pointerType === 'mouse'; try { c.setPointerCapture(e.pointerId); } catch { } const f = { x: e.clientX, y: e.clientY, t: e.timeStamp, used: false }; fingers.set(e.pointerId, f); setTimeout(() => { if (fingers.get(e.pointerId) === f && !f.used && blocker === null) { f.used = true; blocker = e.pointerId; game.fight?.block(true); } }, 170); });
+  c.addEventListener('pointermove', e => { const f = fingers.get(e.pointerId); if (!f || (f.used && blocker !== e.pointerId)) return; const x = e.clientX - f.x, y = e.clientY - f.y; if (Math.hypot(x, y) > (f.used ? 24 : 18)) { f.used = true; stop(e.pointerId); game.swipe(x, y, (e.timeStamp - f.t) / 1000); } });
+  c.addEventListener('pointerup', e => { sound.wake(); const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (blocker === e.pointerId) stop(e.pointerId); else if (f && !f.used) game.punch(f.x < c.clientWidth / 2, (e.timeStamp - f.t) / 1000); });
   c.addEventListener('pointercancel', e => { fingers.delete(e.pointerId); stop(e.pointerId); }); addEventListener('contextmenu', e => e.preventDefault());
   const keys = { ArrowLeft: () => game.punch(true), ArrowRight: () => game.punch(false), ArrowDown: () => game.fight?.duck(), ArrowUp: () => game.fight && game.upper(), KeyC: () => game.view((stage.mode + 1) % VIEWS.length), KeyA: () => game.fight?.punch('hook'), KeyD: () => game.fight?.punch('rearHook'), KeyS: () => game.fight?.duck(), KeyW: () => game.fight && game.upper(), Space: () => game.fight?.block(true) };
   addEventListener('keydown', e => { if (e.code === 'Escape' || e.metaKey || e.ctrlKey) return; if (game.fight?.over) { if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && document.activeElement?.tagName !== 'BUTTON' && !$('again').disabled) game.again(); return; } const k = keys[e.code]; if (k) { e.preventDefault(); if (!e.repeat) { sound.wake(); game.mouse = true; k(); } } });
@@ -666,10 +680,11 @@ let stage;
 async function start() {
   const later = ms => new Promise(f => setTimeout(f, ms)), boxers = ['body', 'head', 'glove_l', 'glove_r'].map(n => model(n)), room = ['wall', 'floor'].map(n => picture(n + '.jpg')), save = YT.load(), language = YT.language().then(l => { T = /^zh-(Hant|TW|HK|MO)/i.test(l) ? TEXT.hant : /^zh/i.test(l) ? TEXT.zh : TEXT.en; document.documentElement.lang = l; });
   sound.enable(YT.sound()); YT.onSound(on => sound.enable(on)); YT.onPause(() => game.pause()); YT.onResume(() => game.resume()); controls(); const first = () => { if (!first.done) { first.done = true; YT.firstFrame(); } }; requestAnimationFrame(first); setTimeout(first, 60);
-  try { stage = new Stage($('ring')); } catch (e) { YT.error(e); set('loading', T.broken); return; } stage.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  try { stage = new Stage($('ring')); } catch (e) { YT.error(e); set('loading', T.unable); return; } stage.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   performance.mark('shaders');
-  const views = room.map((r, i) => r.then(p => stage.addPicture(['wall', 'floor'][i], p)).catch(e => YT.error(e))), known = save.then(d => { game.data.best = Math.max(game.data.best, Number.isSafeInteger(d.best) ? d.best : 0); game.data.learned = Math.max(game.data.learned, Number(d.learned) || 0); if (!game.fight && Number.isInteger(d.who)) game.data.who = ((d.who % BOXERS) + BOXERS) % BOXERS; if (!game.fight && d.extra >= 0 && d.extra <= 2) game.data.extra = d.extra; if (!game.data.cam && Array.isArray(d.cam) && VIEWS[d.cam[0]] && d.cam.every(Number.isFinite)) { game.data.cam = d.cam; stage.look(...d.cam); } if (query.has('new')) game.data.learned = 0; YT.score(game.data.best); if (game.fight && game.data.learned) { game.fight.teachDuck = false; game.before = game.data.best; } });
-  try { (await Promise.all(boxers)).forEach((m, i) => stage.addModel(['body', 'head', 'glove_l', 'glove_r'][i], m)); } catch (e) { YT.error(e); set('loading', T.broken); return; }
+  const views = room.map((r, i) => r.then(p => stage.addPicture(['wall', 'floor'][i], p)).catch(e => YT.error(e))), known = save.then(d => { game.data.best = Math.max(game.data.best, Number.isSafeInteger(d.best) ? d.best : 0); game.data.learned = Math.max(game.data.learned, Number(d.learned) || 0); if (!game.fight && Number.isInteger(d.who)) game.data.who = ((d.who % BOXERS) + BOXERS) % BOXERS; if (!game.fight && d.extra >= 0 && d.extra <= 2) game.data.extra = d.extra; if (!game.data.cam && Array.isArray(d.cam) && VIEWS[d.cam[0]] && d.cam.every(Number.isFinite)) { game.data.cam = d.cam; stage.look(...d.cam); } if (d.slow > .4 && d.slow <= 1 && today() - d.slowDay < 3) { stage.rich = false; stage.quality = d.slow; game.slowDay = d.slowDay; }          // slow last time: smooth from the first second; tried again in full after three days
+    if (query.has('new')) game.data.learned = 0; YT.score(game.data.best); if (game.fight && game.data.learned) { game.fight.teachDuck = false; game.before = game.data.best; } });
+  try { (await Promise.all(boxers)).forEach((m, i) => stage.addModel(['body', 'head', 'glove_l', 'glove_r'][i], m)); } catch (e) { YT.error(e); set('loading', T.unable); return; }
   performance.mark('boxers');
   await Promise.race([Promise.all([...views, known, language]), later(250)]);          // the rest may arrive during the fight
   performance.mark('room'); game.begin(); game.draw(0, 0); first(); $('loading').remove(); document.body.classList.add('ready'); game.go(); YT.ready(); performance.mark('ready');
