@@ -330,8 +330,8 @@ const FLAT_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec2 t
 const FLAT_F = HEAD + TONE + `in vec2 T;in vec4 C;uniform sampler2D map;uniform int kind;out vec4 o;
 void main(){float r=length(T-.5)*2.;if(kind==0)o=vec4(tm(texture(map,T).rgb*C.rgb),1.);else if(kind==1)o=C*vec4(1.,1.,1.,r<.35?mix(1.,.4,r/.35):.4*max(0.,1.-(r-.35)/.65));else if(kind==2)o=vec4(0.,0.,0.,C.a*(r<.45?mix(.78,.42,r/.45):.42*max(0.,1.-(r-.45)/.55)));else if(kind==5)o=vec4(tm(C.rgb),C.a*(1.-smoothstep(.8,1.,r)));else if(kind==3){o=texture(map,T)*C;}else o=vec4(tm(C.rgb),1.);}`;
 
-/// Where the player may look from: angle round the ring and height. The last one is through his own eyes.
-const VIEWS = [[-1.08, .27], [-2, .46], [0, .10], [-1.08, .27]], EYES = 3;
+/// Where the player may look from: angle round the ring and height.
+const VIEWS = [[-1.08, .27], [-2, .46], [0, .10]];
 const TILT = [.42, .46];     // the lamp stands to the left in front: this is how far shadows lean
 
 class Figure {
@@ -353,7 +353,7 @@ class Stage {
   constructor(canvas) {
     this.canvas = canvas; this.me = new Figure(false); this.foe = new Figure(true); this.me.paint([.24, .24, .26], [.78, .014, .018], [.010, .10, .80], BLUE);
     this.rest = makeRig(pose('REST'), false, false); this.models = {}; this.pictures = {}; this.gpu = {}; this.tex = {}; this.parts = [];
-    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4], mode: 0, az: VIEWS[0][0], el: VIEWS[0][1], azNow: VIEWS[0][0], elNow: VIEWS[0][1], own: 0, wide: 0, head: null, vp: null });
+    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4], mode: 0, az: VIEWS[0][0], el: VIEWS[0][1], azNow: VIEWS[0][0], elNow: VIEWS[0][1], vp: null });
     const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance' }); if (!gl) throw new Error('WebGL 2 is missing');
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.start(); }); this.start();
   }
@@ -383,7 +383,7 @@ class Stage {
     if (e.t !== 'hit') return; const to = e.mine ? this.foe : this.me, from = e.mine ? this.me : this.foe, fist = from.rig.fists[REAR[e.move] ? 1 : 0], p = e.blocked ? fist : mul(add(to.rig.headAt, fist), .5);
     this.hitAt = p; if (e.blocked) this.shake = Math.max(this.shake, .3); else {
       this.shake = Math.max(this.shake, e.power * (e.mine ? 1.05 : 1.3)); this.kick = e.power * (e.mine ? 1 : -.6); if (e.mine) this.flashFoe = 1; else this.flashMe = 1;
-      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5) * (1 - .65 * this.wide); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock;
+      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock;
       const c = e.mine ? [1, .85, .5] : [1, .4, .3]; for (let i = 0; i < (heavy ? 40 : 22); i++) { const d = unit([Math.random() - .5, Math.random() - .5, Math.random() - .5]); this.parts.push({ p, v: mul(d, 1.4 + Math.random() * 1.8), life: .14 + Math.random() * .12, age: 0, c, spark: true }); }
     }
     this.puff(p);
@@ -395,7 +395,7 @@ class Stage {
 
   /// Next view, or one that was saved.
   look(mode, az = VIEWS[mode][0], el = VIEWS[mode][1]) { this.mode = mode; this.az = clamp(az, -2, 2); this.el = clamp(el, .04, .7); }
-  turn(dx, dy) { this.look(this.mode === EYES ? 0 : this.mode, this.az - dx, this.el + dy); }
+  turn(dx, dy) { this.look(this.mode, this.az - dx, this.el + dy); }
   /// Where a point of the ring is on the screen, 0 to 1, or nothing when it is behind the camera.
   onScreen(p) { const m = this.vp; if (!m) return null; const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; if (w <= 0) return null; return [.5 + (m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w / 2, .5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w / 2]; }
   show(f, dt, real) {
@@ -406,15 +406,12 @@ class Stage {
     // camera: where the player put it, at first over the right shoulder; it swings to the side for a knockout
     const out = f.rival.s === 'down', end = out || f.over; this.side += ((end ? 1 : 0) - this.side) * Math.min(1, dt * 3.2); const s = this.side;
     this.mid += ((f.player.home + (out ? f.player.home + GAP : f.rival.home)) * .5 - this.mid) * Math.min(1, dt * 6); this.shake = Math.max(0, this.shake - dt * 5); this.kick *= Math.max(0, 1 - dt * 10);
-    const soft = Math.min(1, dt * 10); this.azNow += (this.az - this.azNow) * soft; this.elNow += (this.el - this.elNow) * soft; this.own += ((this.mode === EYES ? 1 : 0) - this.own) * soft;
+    const soft = Math.min(1, dt * 10); this.azNow += (this.az - this.azNow) * soft; this.elNow += (this.el - this.elNow) * soft;
     const shape = Math.max(.46, this.canvas.width / this.canvas.height), wide = Math.abs(Math.cos(this.azNow)), room = (GAP / 2 * wide + .42 + Math.max(0, wide - .5) * .4) / (.4245 * shape);      // far enough away for both boxers on a narrow phone
     const c = Math.cos(this.azNow), lean = c < 0 ? c * .8 : Math.min(.155, c * .33) * (1 - c * c);            // keeps both boxers in the middle from every side
     const go = (a, b) => a + (b - a) * s, az = go(this.azNow, .72), el = go(this.elNow, .10), D = go(Math.max(3.7, room), 5.3) - this.kick * .2, aim = [this.mid + (1 - s) * lean + s * (f.over ? -.25 : .55), 1.02 - .22 * s, 0], k = this.calm ? .25 : 1, j = mul([Math.sin(clock * 91), Math.sin(clock * 77 + 1), 0], this.shake * .022 * k);
     this.eye = add(add(aim, mul([Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], D)), j); this.aim = add(aim, mul(j, .4));
     this.eye = [clamp(this.eye[0], -4.1, 4.1), Math.max(.15, this.eye[1]), clamp(this.eye[2], -2.4, 5.8)];
-    // through his own eyes: the camera sits in the head and follows it when he ducks or gets hit
-    const h = me.rig.headAt, own = this.own * (1 - s); this.head = this.head ? add(this.head, mul(sub(h, this.head), Math.min(1, dt * (this.calm ? 6 : 16)))) : h; this.wide = own;
-    if (own > .001) { const mix = (a, b) => add(a, mul(sub(b, a), own)); this.eye = mix(this.eye, add(add(this.head, [-.10, .22, 0]), j)); this.aim = mix(this.aim, [f.rival.home, 1.40, 0]); }
     for (const q of this.parts) { q.age += dt; q.v = q.blood ? add(q.v, [0, -6.5 * dt, 0]) : q.spark ? add(q.v, [0, -5 * dt, 0]) : add(mul(q.v, 1 - dt * 1.5), [0, .2 * dt, 0]); q.p = add(q.p, mul(q.v, dt)); } this.parts = this.parts.filter(q => q.age < q.life && !(q.blood && q.p[1] < .01)); this.fit(real); if (!this.lost) this.draw();
   }
   /// Sharp on every screen; a slow phone gets fewer pixels before it gets fewer pictures a second.
@@ -426,8 +423,8 @@ class Stage {
   }
   draw() {
     const gl = this.gl, { width: W, height: H } = this.canvas, aspect = W / H, z = unit(sub(this.eye, this.aim)), x = unit(cross([0, 1, 0], z)), y = cross(z, x); this.x = x; this.y = y;
-    let t = Math.tan(23 * Math.PI / 180); if (aspect < .46) t *= .46 / aspect; t *= 1 + .32 * this.wide;                    // very narrow windows: step back, both boxers stay in the picture
-    const n = .1, far = 30, proj = [1 / (t * aspect), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -(far + n) / (far - n), -1, 0, 0, -2 * far * n / (far - n), 0], view = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, this.eye), -dot(y, this.eye), -dot(z, this.eye), 1], vp = this.vp = times(proj, view), inside = g => g === this.me && len(sub(this.eye, g.rig.headAt)) < .5;
+    let t = Math.tan(23 * Math.PI / 180); if (aspect < .46) t *= .46 / aspect;                    // very narrow windows: step back, both boxers stay in the picture
+    const n = .1, far = 30, proj = [1 / (t * aspect), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -(far + n) / (far - n), -1, 0, 0, -2 * far * n / (far - n), 0], view = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, this.eye), -dot(y, this.eye), -dot(z, this.eye), 1], vp = this.vp = times(proj, view);
     gl.viewport(0, 0, W, H); gl.clearColor(.09, .09, .1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.disable(gl.CULL_FACE);
     gl.useProgram(this.flat.p); gl.uniformMatrix4fv(this.flat.u.vp, false, vp); const A = [0, 0, -1], X = [1, 0, 0], Zp = [0, 0, 1], U = [0, 1, 0];
     this.quad(0, this.tex.wall, [[[0, 2.15, -2.6], X, U, 8.6, 4.3, [1, 1, 1, 1]], [[4.3, 2.15, 1.7], Zp, U, 8.6, 4.3, [1, 1, 1, 1]], [[-4.3, 2.15, 1.7], A, U, 8.6, 4.3, [1, 1, 1, 1]], [[0, 2.15, 6], [-1, 0, 0], U, 8.6, 4.3, [1, 1, 1, 1]]]); this.quad(0, this.tex.floor, [[[0, 0, 1.5], X, A, 9, 9, [1.15, 1.15, 1.15, 1]]]);
@@ -436,10 +433,10 @@ class Stage {
     // the shadow of each boxer: his whole body laid flat on the floor, once per pixel
     const b = this.body.u; gl.useProgram(this.body.p); gl.uniformMatrix4fv(b.vp, false, times(vp, mat([1, 0, 0], [TILT[0], 0, -TILT[1]], [0, 0, 1], [0, .014, 0]))); gl.uniform1f(b.shade, .42); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
     for (const { rig: r } of [this.me, this.foe]) { gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); this.model('head', r.head); this.model('glove_l', r.gloves[0]); this.model('glove_r', r.gloves[1]); } gl.disable(gl.STENCIL_TEST); gl.uniform1f(b.shade, 0);
-    gl.useProgram(this.flat.p); gl.disable(gl.BLEND); gl.depthMask(true); for (const g of [this.me, this.foe]) if (!inside(g)) this.tail(g);
+    gl.useProgram(this.flat.p); gl.disable(gl.BLEND); gl.depthMask(true); for (const g of [this.me, this.foe]) this.tail(g);
     gl.useProgram(this.body.p); gl.enable(gl.CULL_FACE); gl.uniformMatrix4fv(b.vp, false, vp); gl.uniformMatrix3fv(b.view, false, [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]); gl.uniform3fv(b.eye, this.eye); gl.uniform1f(b.fade, 1);
     for (const g of [this.me, this.foe]) { const r = g.rig; gl.frontFace(g.mirrored ? gl.CW : gl.CCW); gl.uniform3fv(b.skinC, g.skin); gl.uniform3fv(b.trimC, g.trim); gl.uniform3fv(b.gearC, g.gear[0]); gl.uniform1f(b.gloss, .2); gl.uniform1f(b.glow, g.flash * .35);
-      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); if (!inside(g)) this.model('head', r.head); gl.uniform1f(b.gloss, .5); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
+      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); this.model('head', r.head); gl.uniform1f(b.gloss, .5); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
     if (this.gpu.bag) { const q = this.clock - this.bagAt, a = .012 * Math.sin(this.clock * 1.1) + (q < 6 ? this.bagPush * Math.exp(-.9 * q) * Math.sin(4.2 * q) : 0); gl.frontFace(gl.CCW); gl.uniform3fv(b.skinC, [.36, .175, .07]); gl.uniform1f(b.gloss, .24); gl.uniform1f(b.glow, 0); gl.uniform1f(b.fade, .55); this.model('bag', times(times(moved(-3, 2.95, -1.75), mat([Math.cos(a), Math.sin(a), 0], [-Math.sin(a), Math.cos(a), 0], [0, 0, 1], [0, 0, 0])), moved(0, -2.95, 0))); }
     gl.disable(gl.CULL_FACE); gl.useProgram(this.flat.p); gl.enable(gl.BLEND); gl.depthMask(false); const dust = [], sparks = [], drops = [];
     for (const q of this.parts) { const k = 1 - q.age / q.life; if (q.blood) { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; drops.push([q.p, a, cross(z, a), q.size * (1 + L * .5), q.size, [...q.c, Math.min(1, k * 3)]]); } else if (!q.spark) { const s = q.size * (1.6 + q.age * 2) * 2; dust.push([q.p, x, y, s, s, [...q.c, .10 * k]]); } else { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; sparks.push([q.p, a, cross(z, a), .03 + L * .06, .016, [...q.c, k]]); } }
@@ -500,10 +497,10 @@ class Sound {
 // main.js
 // Connects thumbs, rules, picture and sound. The fight starts as soon as the two boxers are loaded: no menu, no login.
 const TEXT = {
-  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW', 'YOUR EYES'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
-  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角', '第一人称'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', paused: '已暂停', broken: '这台设备无法显示游戏。' },
+  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
+  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', paused: '已暂停', broken: '这台设备无法显示游戏。' },
 };
-TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角', '第一人稱'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
+TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
 let T = TEXT.en;
 const $ = id => document.getElementById(id), set = (id, s) => { const e = $(id); if (e.textContent !== String(s)) e.textContent = s; }, query = new URLSearchParams(YT.inside ? '' : location.search), sound = new Sound();
 const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -511,7 +508,7 @@ const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="no
 const game = {
   data: { best: 0, learned: 0, who: 0, extra: 0 }, now: 0, overAt: 0, shoutEnds: 0, hint: null, hintEnds: 0, thud: null, paused: false, busy: false, revived: false, mouse: matchMedia('(pointer: fine)').matches, running: false,
   begin() {
-    Object.assign(stage, { side: 0, mid: 0, shake: 0, parts: [], head: null }); this.row = 0; set('viewText', T.view);                              // straight back to the fighting view
+    Object.assign(stage, { side: 0, mid: 0, shake: 0, parts: [] }); this.row = 0; set('viewText', T.view);                              // straight back to the fighting view
     this.fight = new Fight(undefined, YT.inside ? 0 : Number(query.get('foe') ?? 0), this.data.who, this.data.extra); this.fight.teachDuck = this.data.learned === 0; this.revived = false; this.thud = null; this.newBest = false; this.before = this.data.best; $('over').hidden = true; $('shout').textContent = '';
     this.show(this.data.learned === 0 ? 'tap' : this.data.learned === 1 ? 'combo' : null, this.data.learned === 0 ? Infinity : 5); if (query.has('bot')) this.bot = new Bot(.9, 5);
   },
@@ -549,7 +546,7 @@ const game = {
     n.style.left = Math.min(86, Math.max(14, q[0] * 100 + (this.numbers = -(this.numbers || -1)) * 13)) + '%'; n.style.top = Math.min(80, Math.max(24, q[1] * 100 - 6)) + '%'; const box = $('hits'); while (box.childElementCount > 3) box.firstChild.remove(); box.append(n); setTimeout(() => n.remove(), 720);
   },
   /// A tap on the button takes the next view, a drag turns the camera freely.
-  view(mode) { stage.look(mode); this.keepView(); this.say(T.views[mode], '', 1.3, mode === VIEWS.length - 1 ? '' : T.drag); },
+  view(mode) { stage.look(mode); this.keepView(); this.say(T.views[mode], '', 1.3, T.drag); },
   keepView() { this.data.cam = [stage.mode, Math.round(stage.az * 100) / 100, Math.round(stage.el * 100) / 100]; this.save(); },
   flash(c) { if (!c) return; const e = $('flash'); e.className = ''; void e.offsetWidth; e.className = c; },
   lost() {
