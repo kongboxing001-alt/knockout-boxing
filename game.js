@@ -38,22 +38,17 @@ const MOVES = {
 const COMBOS = [['1-2-3', ['jab', 'cross', 'hook']], ['1-1-2', ['jab', 'jab', 'cross']], ['1-2-5', ['jab', 'cross', 'upper']], ['3-2', ['hook', 'cross']]];
 
 const BLUE = [.012, .085, .72];
-const ROSTER = [
-  { name: 'BLITZ', patterns: [['jab'], ['cross'], ['hook']], size: 1.065, skin: [.12, .135, .18], gear: BLUE },
-  { name: 'TANK', patterns: [['cross'], ['hook'], ['rearHook']], size: 1.15, skin: [.23, .115, .055], gear: [.030, .030, .036] },
-  { name: 'VIPER', patterns: [['jab', 'cross'], ['jab'], ['hook']], size: 1.03, skin: [.060, .066, .080], gear: [.02, .42, .12] },
-  { name: 'GHOST', patterns: [['cross'], ['jab', 'cross'], ['jab', 'hook']], size: 1.065, skin: [.50, .50, .53], gear: [.42, .05, .62] },
-  { name: 'TITAN', patterns: [['rearHook'], ['cross', 'hook'], ['jab', 'cross', 'hook']], size: 1.18, skin: [.09, .23, .50], gear: [.80, .40, .03] },
-];
-const ROMAN = ['', ' II', ' III', ' IV', ' V', ' VI', ' VII', ' VIII', ' IX', ' X'];
-/// Opponent number n of a round, from 0. Every single one is a little harder than the one before, without end.
-/// `who` says which boxer opens the round, so that no two rounds in a row begin with the same man; how hard he is depends on n alone.
-const BOXERS = ROSTER.length;
+/// There are two boxers only: the player and this one. He comes back after every knockout, a little harder each time.
+const HIM = { name: 'BLITZ', size: 1.065, skin: [.12, .135, .18], gear: BLUE };
+/// The punches he likes. Another set each time, so that he does not become easy to read.
+const STYLES = [[['jab'], ['cross'], ['hook']], [['cross'], ['hook'], ['rearHook']], [['jab', 'cross'], ['jab'], ['hook']], [['cross'], ['jab', 'cross'], ['jab', 'hook']], [['rearHook'], ['cross', 'hook'], ['jab', 'cross', 'hook']]];
+/// `who` says which style opens the round; how hard he is depends on n alone.
+const BOXERS = STYLES.length;
 /// `extra` makes a whole round a little harder: every round has its own.
 function opponent(n, who = 0, extra = 0) {
-  const r = ROSTER[(who + n) % 5], lap = Math.floor(n / 5), level = n + 1; n += extra; const low = Math.max(.5, 1.25 * .955 ** n);
-  return { ...r, level, name: r.name + (ROMAN[lap] ?? ' ' + (lap + 1)), hp: 95 + 22 * n, damage: 10 + 2 * n, windup: .30 + .50 * .92 ** n,
-    pause: [low, low * 1.5], blocks: .06 + .40 * (1 - .93 ** n), poise: 4, patterns: r.patterns.map((p, i) => [...p, 'cross', 'hook', 'cross', 'hook'].slice(0, Math.min(4, 1 + Math.floor((n / 2.5 + i) / 3)))) };
+  const patterns = STYLES[(who + n) % 5], level = n + 1; n += extra; const low = Math.max(.5, 1.25 * .955 ** n);
+  return { ...HIM, level, hp: 95 + 22 * n, damage: 10 + 2 * n, windup: .30 + .50 * .92 ** n,
+    pause: [low, low * 1.5], blocks: .06 + .40 * (1 - .93 ** n), poise: 4, patterns: patterns.map((p, i) => [...p, 'cross', 'hook', 'cross', 'hook'].slice(0, Math.min(4, 1 + Math.floor((n / 2.5 + i) / 3)))) };
 }
 
 function dice(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -159,7 +154,7 @@ class Fight {
     this.landed = [...this.landed.filter(l => t - l[1] < 1), [m, t]]; const row = this.landed.map(l => l[0]);
     const c = COMBOS.find(([, q]) => row.length >= q.length && q.every((v, i) => row[row.length - q.length + i] === v));
     if (c) { dmg *= 2; power = Math.max(power, 1.5); this.landed = []; this.say('combo', { name: c[0] }); }
-    r.hp -= dmg; this.taken++; this.say('hit', { mine: true, move: m, power, blocked: false }); this.freeze(power > 1.4 ? .11 : .045 + .02 * power);
+    r.hp -= dmg; this.taken++; this.say('hit', { mine: true, move: m, power, blocked: false, damage: Math.round(dmg) }); this.freeze(power > 1.4 ? .14 : .05 + .035 * power);
     if (r.hp <= 0) { r.hp = 0; return this.knockOut(power); }
     // a punch that is already on its way is only stopped by a heavy hit
     if (r.s === 'punch' && !r.done && (this.strike || (r.contact - t < this.foe.windup * .45 && power < 1.05))) return;
@@ -177,7 +172,7 @@ class Fight {
       r.s = 'open'; r.until = t + .95; this.counterUntil = t + 1.15; this.counterFresh = true; this.taken = 0; this.nextAttack = t + 1.3; this.slowLeft = .45; this.slowRate = .35; return this.say('dodged');
     }
     if (p.s === 'block') { p.hp = Math.max(1, p.hp - this.foe.damage * .15); p.home -= .05; r.home -= .05; p.track.play(t, [[.07, at(pose('BLK'), p.home), 'out']]); this.say('hit', { mine: false, move: m, power: .5, blocked: true }); return this.freeze(.03); }
-    p.hp -= this.foe.damage * (.75 + .35 * s.power); this.landed = []; this.buffered = null; this.say('hit', { mine: false, move: m, power: s.power, blocked: false }); this.freeze(.07);
+    p.hp -= this.foe.damage * (.75 + .35 * s.power); this.landed = []; this.buffered = null; this.say('hit', { mine: false, move: m, power: s.power, blocked: false }); this.freeze(.09);
     if (p.hp <= 0) { p.hp = 0; return this.lose(); }
     const x = p.home -= .07, react = pose(s.react); p.track.play(t, [[.06, at(react, x + .03), 'out'], [.24, at(having(react, K.sq, 1), x), 'line'], [.42, at(pose('GU'), x), 'smooth']]); p.s = 'stunned'; p.until = t + .30;
   }
@@ -327,13 +322,17 @@ const HEAD = '#version 300 es\nprecision highp float;\n';
 const BODY_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec4 k;layout(location=3) in uvec4 b;layout(location=4) in vec4 w;
 uniform mat4 vp,m,bones[15];uniform mat3 view;uniform vec3 eye,low;uniform float size;uniform bool skinned;out vec3 N,E;out vec4 C;
 void main(){mat4 M=skinned?bones[b.x]*w.x+bones[b.y]*w.y+bones[b.z]*w.z+bones[b.w]*w.w:m;vec4 q=M*vec4(p*size+low,1.);N=view*(mat3(M)*n);E=view*(eye-q.xyz);C=k;gl_Position=vp*q;}`;
-const BODY_F = HEAD + TONE + `in vec3 N,E;in vec4 C;uniform mat3 view;uniform vec3 skinC,gearC,trimC;uniform float gloss,glow,fade;out vec4 o;
-void main(){vec3 k=smoothstep(.42,.58,C.xyz),n=normalize(N),e=normalize(E);float ao=C.w,base=max(0.,1.-k.x-k.y-k.z);vec3 al=skinC*base+gearC*k.x+trimC*k.y+vec3(.028,.028,.034)*k.z;
+const BODY_F = HEAD + TONE + `in vec3 N,E;in vec4 C;uniform mat3 view;uniform vec3 skinC,gearC,trimC;uniform float gloss,glow,fade,shade;out vec4 o;
+void main(){if(shade>0.){o=vec4(0.,0.,0.,shade);return;}vec3 k=smoothstep(.42,.58,C.xyz),n=normalize(N),e=normalize(E);float ao=C.w,base=max(0.,1.-k.x-k.y-k.z);vec3 al=skinC*base+gearC*k.x+trimC*k.y+vec3(.028,.028,.034)*k.z;
 vec3 kl=normalize(view*vec3(-.55,1.,.62)),up=view*vec3(0.,1.,0.);float d=max(dot(n,kl),0.)*mix(.45,1.,ao),f=max(dot(n,e),0.),sp=pow(max(dot(n,normalize(kl+e)),0.),mix(26.,55.,step(.4,gloss)))*gloss*ao;
 float L=(d*1.25+(.15+.10*dot(n,up))*ao+.22*f*ao)*.86,r=1.-f,s=abs(n.x),rim=(r*r*(.25+1.1*s*s)*.95+r*r*r*r*.7)*ao;vec3 c=al*L+sp*.8+rim*vec3(.62,.50,.36)*.55;c+=glow*vec3(1.6,.42,.10)*(.35+.9*r);o=vec4(tm(vec3(c.x*1.06,c.y,c.z*.93)*fade),1.);}`;
 const FLAT_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec2 t;layout(location=2) in vec4 c;uniform mat4 vp;out vec2 T;out vec4 C;void main(){T=t;C=c;gl_Position=vp*vec4(p,1.);}`;
 const FLAT_F = HEAD + TONE + `in vec2 T;in vec4 C;uniform sampler2D map;uniform int kind;out vec4 o;
 void main(){float r=length(T-.5)*2.;if(kind==0)o=vec4(tm(texture(map,T).rgb*C.rgb),1.);else if(kind==1)o=C*vec4(1.,1.,1.,r<.35?mix(1.,.4,r/.35):.4*max(0.,1.-(r-.35)/.65));else if(kind==2)o=vec4(0.,0.,0.,C.a*(r<.45?mix(.78,.42,r/.45):.42*max(0.,1.-(r-.45)/.55)));else if(kind==5)o=vec4(tm(C.rgb),C.a*(1.-smoothstep(.8,1.,r)));else if(kind==3){o=texture(map,T)*C;}else o=vec4(tm(C.rgb),1.);}`;
+
+/// Where the player may look from: angle round the ring and height. The last one is through his own eyes.
+const VIEWS = [[-1.08, .27], [-2, .46], [0, .10], [-1.08, .27]], EYES = 3;
+const TILT = [.42, .46];     // the lamp stands to the left in front: this is how far shadows lean
 
 class Figure {
   constructor(mirrored) { this.mirrored = mirrored; this.last = null; this.sway = [-.5, -.75, 0]; this.glow = [0, 0]; this.flash = 0; this.trim = [.85, .85, .85]; }
@@ -354,8 +353,8 @@ class Stage {
   constructor(canvas) {
     this.canvas = canvas; this.me = new Figure(false); this.foe = new Figure(true); this.me.paint([.24, .24, .26], [.78, .014, .018], [.010, .10, .80], BLUE);
     this.rest = makeRig(pose('REST'), false, false); this.models = {}; this.pictures = {}; this.gpu = {}; this.tex = {}; this.parts = [];
-    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4] });
-    const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' }); if (!gl) throw new Error('WebGL 2 is missing');
+    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4], mode: 0, az: VIEWS[0][0], el: VIEWS[0][1], azNow: VIEWS[0][0], elNow: VIEWS[0][1], own: 0, wide: 0, head: null, vp: null });
+    const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance' }); if (!gl) throw new Error('WebGL 2 is missing');
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.start(); }); this.start();
   }
   start() {
@@ -382,10 +381,10 @@ class Stage {
   meet(o) { this.foe.paint(o.skin, o.gear, [.80, .80, .82]); this.foe.last = null; }
   react(e) {
     if (e.t !== 'hit') return; const to = e.mine ? this.foe : this.me, from = e.mine ? this.me : this.foe, fist = from.rig.fists[REAR[e.move] ? 1 : 0], p = e.blocked ? fist : mul(add(to.rig.headAt, fist), .5);
-    if (e.blocked) this.shake = Math.max(this.shake, .25); else {
-      this.shake = Math.max(this.shake, e.power * (e.mine ? .8 : 1.3)); this.kick = e.power * (e.mine ? 1 : -.6); if (e.mine) this.flashFoe = 1; else this.flashMe = 1;
-      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = heavy ? .75 + e.power * .55 : .35 + e.power * .4; if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock;
-      const c = e.mine ? [1, .85, .5] : [1, .4, .3]; for (let i = 0; i < (heavy ? 34 : 14); i++) { const d = unit([Math.random() - .5, Math.random() - .5, Math.random() - .5]); this.parts.push({ p, v: mul(d, 1.4 + Math.random() * 1.8), life: .14 + Math.random() * .12, age: 0, c, spark: true }); }
+    this.hitAt = p; if (e.blocked) this.shake = Math.max(this.shake, .3); else {
+      this.shake = Math.max(this.shake, e.power * (e.mine ? 1.05 : 1.3)); this.kick = e.power * (e.mine ? 1 : -.6); if (e.mine) this.flashFoe = 1; else this.flashMe = 1;
+      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5) * (1 - .65 * this.wide); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock;
+      const c = e.mine ? [1, .85, .5] : [1, .4, .3]; for (let i = 0; i < (heavy ? 40 : 22); i++) { const d = unit([Math.random() - .5, Math.random() - .5, Math.random() - .5]); this.parts.push({ p, v: mul(d, 1.4 + Math.random() * 1.8), life: .14 + Math.random() * .12, age: 0, c, spark: true }); }
     }
     this.puff(p);
   }
@@ -394,16 +393,28 @@ class Stage {
   puff(p) { for (let i = 0; i < 7; i++) this.parts.push({ p: add(p, [Math.random() * .06 - .03, Math.random() * .06 - .03, 0]), v: [Math.random() * .8 - .4, Math.random() * .6 - .2, Math.random() * .8 - .4], life: .8, age: 0, c: [.75, .66, .55], size: .05 + Math.random() * .05 }); }
   thud(who) { this.bagPush = .12; this.bagAt = this.clock; this.shake = Math.max(this.shake, 1.3); const h = who.rig.hips; this.puff([h[0], .1, h[2]]); this.puff([h[0] + .2, .1, h[2]]); }
 
+  /// Next view, or one that was saved.
+  look(mode, az = VIEWS[mode][0], el = VIEWS[mode][1]) { this.mode = mode; this.az = clamp(az, -2, 2); this.el = clamp(el, .04, .7); }
+  turn(dx, dy) { this.look(this.mode === EYES ? 0 : this.mode, this.az - dx, this.el + dy); }
+  /// Where a point of the ring is on the screen, 0 to 1, or nothing when it is behind the camera.
+  onScreen(p) { const m = this.vp; if (!m) return null; const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; if (w <= 0) return null; return [.5 + (m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w / 2, .5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w / 2]; }
   show(f, dt, real) {
     this.clock += dt; const { me, foe, clock } = this; me.show(f.player.track.pose(f.time), f.player.flying, f.time, dt, this.rest); foe.show(f.rival.track.pose(f.time), f.rival.flying, f.time, dt, this.rest);
     // the glove that is about to hit lights up
     foe.glow = [0, 0]; if (f.warned) foe.glow[REAR[f.warned.move] ? 1 : 0] = clamp((f.time - f.warned.start) / Math.max(.1, (f.warned.contact - f.warned.start) * .5), 0, 1);
     this.flashFoe = Math.max(0, this.flashFoe - dt * 7); this.flashMe = Math.max(0, this.flashMe - dt * 5); foe.flash = Math.max(this.flashFoe, f.counterOpen && !f.over ? .14 + .12 * Math.sin(clock * 22) : 0); me.flash = this.flashMe;
-    // camera: over the right shoulder; it swings to the side for a knockout
+    // camera: where the player put it, at first over the right shoulder; it swings to the side for a knockout
     const out = f.rival.s === 'down', end = out || f.over; this.side += ((end ? 1 : 0) - this.side) * Math.min(1, dt * 3.2); const s = this.side;
     this.mid += ((f.player.home + (out ? f.player.home + GAP : f.rival.home)) * .5 - this.mid) * Math.min(1, dt * 6); this.shake = Math.max(0, this.shake - dt * 5); this.kick *= Math.max(0, 1 - dt * 10);
-    const go = (a, b) => a + (b - a) * s, az = go(-1.08, .72), el = go(.27, .10), D = go(3.7, 5.3) - this.kick * .12, aim = [this.mid + .12 * (1 - s) + s * (f.over ? -.25 : .55), 1.02 - .22 * s, 0], k = this.calm ? .25 : 1, j = mul([Math.sin(clock * 91), Math.sin(clock * 77 + 1), 0], this.shake * .022 * k);
+    const soft = Math.min(1, dt * 10); this.azNow += (this.az - this.azNow) * soft; this.elNow += (this.el - this.elNow) * soft; this.own += ((this.mode === EYES ? 1 : 0) - this.own) * soft;
+    const shape = Math.max(.46, this.canvas.width / this.canvas.height), wide = Math.abs(Math.cos(this.azNow)), room = (GAP / 2 * wide + .42 + Math.max(0, wide - .5) * .4) / (.4245 * shape);      // far enough away for both boxers on a narrow phone
+    const c = Math.cos(this.azNow), lean = c < 0 ? c * .8 : Math.min(.155, c * .33) * (1 - c * c);            // keeps both boxers in the middle from every side
+    const go = (a, b) => a + (b - a) * s, az = go(this.azNow, .72), el = go(this.elNow, .10), D = go(Math.max(3.7, room), 5.3) - this.kick * .2, aim = [this.mid + (1 - s) * lean + s * (f.over ? -.25 : .55), 1.02 - .22 * s, 0], k = this.calm ? .25 : 1, j = mul([Math.sin(clock * 91), Math.sin(clock * 77 + 1), 0], this.shake * .022 * k);
     this.eye = add(add(aim, mul([Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], D)), j); this.aim = add(aim, mul(j, .4));
+    this.eye = [clamp(this.eye[0], -4.1, 4.1), Math.max(.15, this.eye[1]), clamp(this.eye[2], -2.4, 5.8)];
+    // through his own eyes: the camera sits in the head and follows it when he ducks or gets hit
+    const h = me.rig.headAt, own = this.own * (1 - s); this.head = this.head ? add(this.head, mul(sub(h, this.head), Math.min(1, dt * (this.calm ? 6 : 16)))) : h; this.wide = own;
+    if (own > .001) { const mix = (a, b) => add(a, mul(sub(b, a), own)); this.eye = mix(this.eye, add(add(this.head, [-.10, .22, 0]), j)); this.aim = mix(this.aim, [f.rival.home, 1.40, 0]); }
     for (const q of this.parts) { q.age += dt; q.v = q.blood ? add(q.v, [0, -6.5 * dt, 0]) : q.spark ? add(q.v, [0, -5 * dt, 0]) : add(mul(q.v, 1 - dt * 1.5), [0, .2 * dt, 0]); q.p = add(q.p, mul(q.v, dt)); } this.parts = this.parts.filter(q => q.age < q.life && !(q.blood && q.p[1] < .01)); this.fit(real); if (!this.lost) this.draw();
   }
   /// Sharp on every screen; a slow phone gets fewer pixels before it gets fewer pictures a second.
@@ -415,17 +426,20 @@ class Stage {
   }
   draw() {
     const gl = this.gl, { width: W, height: H } = this.canvas, aspect = W / H, z = unit(sub(this.eye, this.aim)), x = unit(cross([0, 1, 0], z)), y = cross(z, x); this.x = x; this.y = y;
-    let t = Math.tan(23 * Math.PI / 180); if (aspect < .46) t *= .46 / aspect;                    // very narrow windows: step back, both boxers stay in the picture
-    const n = .1, far = 30, proj = [1 / (t * aspect), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -(far + n) / (far - n), -1, 0, 0, -2 * far * n / (far - n), 0], view = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, this.eye), -dot(y, this.eye), -dot(z, this.eye), 1], vp = times(proj, view);
-    gl.viewport(0, 0, W, H); gl.clearColor(.09, .09, .1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.disable(gl.CULL_FACE);
+    let t = Math.tan(23 * Math.PI / 180); if (aspect < .46) t *= .46 / aspect; t *= 1 + .32 * this.wide;                    // very narrow windows: step back, both boxers stay in the picture
+    const n = .1, far = 30, proj = [1 / (t * aspect), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -(far + n) / (far - n), -1, 0, 0, -2 * far * n / (far - n), 0], view = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, this.eye), -dot(y, this.eye), -dot(z, this.eye), 1], vp = this.vp = times(proj, view), inside = g => g === this.me && len(sub(this.eye, g.rig.headAt)) < .5;
+    gl.viewport(0, 0, W, H); gl.clearColor(.09, .09, .1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.disable(gl.CULL_FACE);
     gl.useProgram(this.flat.p); gl.uniformMatrix4fv(this.flat.u.vp, false, vp); const A = [0, 0, -1], X = [1, 0, 0], Zp = [0, 0, 1], U = [0, 1, 0];
-    this.quad(0, this.tex.wall, [[[0, 2.15, -2.6], X, U, 8.6, 4.3, [1, 1, 1, 1]], [[4.3, 2.15, 1.7], Zp, U, 8.6, 4.3, [1, 1, 1, 1]], [[-4.3, 2.15, 1.7], A, U, 8.6, 4.3, [1, 1, 1, 1]]]); this.quad(0, this.tex.floor, [[[0, 0, 1.5], X, A, 9, 9, [1.15, 1.15, 1.15, 1]]]);
+    this.quad(0, this.tex.wall, [[[0, 2.15, -2.6], X, U, 8.6, 4.3, [1, 1, 1, 1]], [[4.3, 2.15, 1.7], Zp, U, 8.6, 4.3, [1, 1, 1, 1]], [[-4.3, 2.15, 1.7], A, U, 8.6, 4.3, [1, 1, 1, 1]], [[0, 2.15, 6], [-1, 0, 0], U, 8.6, 4.3, [1, 1, 1, 1]]]); this.quad(0, this.tex.floor, [[[0, 0, 1.5], X, A, 9, 9, [1.15, 1.15, 1.15, 1]]]);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     const shades = []; for (const g of [this.me, this.foe]) [g.rig.hips, ...g.rig.feet].forEach((q, i) => shades.push([[q[0], .006 + i * .001, q[2]], X, A, i ? .34 : .95, (i ? .34 : .95) * .72, [0, 0, 0, clamp(1 - Math.max(0, q[1] - (i ? .15 : .95)) * .8, 0, 1)]])); this.quad(2, null, shades);
-    gl.disable(gl.BLEND); gl.depthMask(true); for (const g of [this.me, this.foe]) this.tail(g);
-    const b = this.body.u; gl.useProgram(this.body.p); gl.enable(gl.CULL_FACE); gl.uniformMatrix4fv(b.vp, false, vp); gl.uniformMatrix3fv(b.view, false, [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]); gl.uniform3fv(b.eye, this.eye); gl.uniform1f(b.fade, 1);
+    // the shadow of each boxer: his whole body laid flat on the floor, once per pixel
+    const b = this.body.u; gl.useProgram(this.body.p); gl.uniformMatrix4fv(b.vp, false, times(vp, mat([1, 0, 0], [TILT[0], 0, -TILT[1]], [0, 0, 1], [0, .014, 0]))); gl.uniform1f(b.shade, .42); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    for (const { rig: r } of [this.me, this.foe]) { gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); this.model('head', r.head); this.model('glove_l', r.gloves[0]); this.model('glove_r', r.gloves[1]); } gl.disable(gl.STENCIL_TEST); gl.uniform1f(b.shade, 0);
+    gl.useProgram(this.flat.p); gl.disable(gl.BLEND); gl.depthMask(true); for (const g of [this.me, this.foe]) if (!inside(g)) this.tail(g);
+    gl.useProgram(this.body.p); gl.enable(gl.CULL_FACE); gl.uniformMatrix4fv(b.vp, false, vp); gl.uniformMatrix3fv(b.view, false, [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]); gl.uniform3fv(b.eye, this.eye); gl.uniform1f(b.fade, 1);
     for (const g of [this.me, this.foe]) { const r = g.rig; gl.frontFace(g.mirrored ? gl.CW : gl.CCW); gl.uniform3fv(b.skinC, g.skin); gl.uniform3fv(b.trimC, g.trim); gl.uniform3fv(b.gearC, g.gear[0]); gl.uniform1f(b.gloss, .2); gl.uniform1f(b.glow, g.flash * .35);
-      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); this.model('head', r.head); gl.uniform1f(b.gloss, .5); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
+      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); if (!inside(g)) this.model('head', r.head); gl.uniform1f(b.gloss, .5); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
     if (this.gpu.bag) { const q = this.clock - this.bagAt, a = .012 * Math.sin(this.clock * 1.1) + (q < 6 ? this.bagPush * Math.exp(-.9 * q) * Math.sin(4.2 * q) : 0); gl.frontFace(gl.CCW); gl.uniform3fv(b.skinC, [.36, .175, .07]); gl.uniform1f(b.gloss, .24); gl.uniform1f(b.glow, 0); gl.uniform1f(b.fade, .55); this.model('bag', times(times(moved(-3, 2.95, -1.75), mat([Math.cos(a), Math.sin(a), 0], [-Math.sin(a), Math.cos(a), 0], [0, 0, 1], [0, 0, 0])), moved(0, -2.95, 0))); }
     gl.disable(gl.CULL_FACE); gl.useProgram(this.flat.p); gl.enable(gl.BLEND); gl.depthMask(false); const dust = [], sparks = [], drops = [];
     for (const q of this.parts) { const k = 1 - q.age / q.life; if (q.blood) { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; drops.push([q.p, a, cross(z, a), q.size * (1 + L * .5), q.size, [...q.c, Math.min(1, k * 3)]]); } else if (!q.spark) { const s = q.size * (1.6 + q.age * 2) * 2; dust.push([q.p, x, y, s, s, [...q.c, .10 * k]]); } else { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; sparks.push([q.p, a, cross(z, a), .03 + L * .06, .016, [...q.c, k]]); } }
@@ -486,10 +500,10 @@ class Sound {
 // main.js
 // Connects thumbs, rules, picture and sound. The fight starts as soon as the two boxers are loaded: no menu, no login.
 const TEXT = {
-  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: a => `NEXT UP: ${a}`, up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
-  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: a => `下一个对手：${a}`, up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', paused: '已暂停', broken: '这台设备无法显示游戏。' },
+  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW', 'YOUR EYES'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
+  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角', '第一人称'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', paused: '已暂停', broken: '这台设备无法显示游戏。' },
 };
-TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: a => `下一個對手：${a}`, up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
+TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角', '第一人稱'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
 let T = TEXT.en;
 const $ = id => document.getElementById(id), set = (id, s) => { const e = $(id); if (e.textContent !== String(s)) e.textContent = s; }, query = new URLSearchParams(YT.inside ? '' : location.search), sound = new Sound();
 const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -497,7 +511,7 @@ const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="no
 const game = {
   data: { best: 0, learned: 0, who: 0, extra: 0 }, now: 0, overAt: 0, shoutEnds: 0, hint: null, hintEnds: 0, thud: null, paused: false, busy: false, revived: false, mouse: matchMedia('(pointer: fine)').matches, running: false,
   begin() {
-    Object.assign(stage, { side: 0, mid: 0, shake: 0, parts: [] });                              // straight back to the fighting view
+    Object.assign(stage, { side: 0, mid: 0, shake: 0, parts: [], head: null }); this.row = 0; set('viewText', T.view);                              // straight back to the fighting view
     this.fight = new Fight(undefined, YT.inside ? 0 : Number(query.get('foe') ?? 0), this.data.who, this.data.extra); this.fight.teachDuck = this.data.learned === 0; this.revived = false; this.thud = null; this.newBest = false; this.before = this.data.best; $('over').hidden = true; $('shout').textContent = '';
     this.show(this.data.learned === 0 ? 'tap' : this.data.learned === 1 ? 'combo' : null, this.data.learned === 0 ? Infinity : 5); if (query.has('bot')) this.bot = new Bot(.9, 5);
   },
@@ -518,22 +532,32 @@ const game = {
   handle(e) {
     const f = this.fight, d = this.data;
     if (e.t === 'whoosh') sound.play('whoosh', .35); else if (e.t === 'warn') sound.play('whoosh', .12);
-    else if (e.t === 'hit') { const heavy = e.power > 1; if (e.blocked) sound.play('block', .7); else { sound.play('hit', heavy ? .8 : .9, heavy ? .85 : 1.12); if (heavy) { sound.play('heavy', 1); sound.play('thud', .45, 1.3); } this.flash(e.mine ? heavy ? 'strong' : '' : 'hurt'); } if (e.mine && this.hint === 'tap') this.show(null); }
+    else if (e.t === 'hit') { const heavy = e.power > 1; if (e.blocked) sound.play('block', .7); else { sound.play('hit', heavy ? .8 : .9, heavy ? .85 : 1.12); if (heavy) { sound.play('heavy', 1); sound.play('thud', .45, 1.3); } this.flash(e.mine ? heavy ? 'strong' : '' : 'hurt'); } this.struck(e); if (e.mine && this.hint === 'tap') this.show(null); }
     else if (e.t === 'dodged') { sound.play('dodge', .6); if (d.learned === 0) { d.learned = 1; this.save(); } this.say(T.back, 'gold', .7); }
     else if (e.t === 'counter') this.say(T.counter, 'gold');
     else if (e.t === 'combo') { this.say(e.name + '!', 'gold big', .9); if (e.name === '1-2-3' && d.learned === 1) { d.learned = 2; this.save(); if (this.hint === 'combo') this.show(null); } }
     else if (e.t === 'knockout') { set('kos', f.kos); this.say('K.O.', 'big', 1.7); sound.play('bell'); stage.blood(stage.foe.rig.headAt, 1, 16); this.thud = f.time + .85; if (f.kos > d.best && !this.bot) { d.best = f.kos; this.newBest = true; this.save(); YT.score(d.best); } }
     else if (e.t === 'lost') { this.thud = f.time + .8; this.overAt = this.now; this.show(null); sound.play('bell'); stage.blood(stage.me.rig.headAt, -1, 14); this.lost(); }
-    else if (e.t === 'arrives') { set('foeName', f.foe.name); set('kos', f.kos); if (f.kos) { this.say(T.level(f.foe.level), '', 1.1, f.foe.name); if (d.learned === 1) this.show('combo', 6); } }
+    else if (e.t === 'arrives') { set('foeName', f.foe.name); set('kos', f.kos); if (f.kos) { this.say(T.level(f.foe.level), '', 1.1, T.returns(f.foe.name)); if (d.learned === 1) this.show('combo', 6); } }
     else if (e.t === 'bell') sound.play('bell', .5);
   },
+  /// Every punch that lands says so: a number where it hit, the bar jumps, the phone buzzes.
+  struck(e) {
+    const f = this.fight; if (!e.blocked) { const b = $(e.mine ? 'foeBar' : 'meBar'); b.classList.remove('struck'); void b.offsetWidth; b.classList.add('struck'); try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(e.power > 1 || !e.mine ? 40 : 18); } catch { } }
+    if (!e.mine) { if (!e.blocked) this.row = 0; return; } if (e.blocked) this.row = 0; else { this.row = this.now - this.rowAt < 1.3 ? this.row + 1 : 1; this.rowAt = this.now; }
+    const q = stage.onScreen(stage.hitAt); if (!q) return; const n = document.createElement('b'); n.className = e.blocked ? 'block' : e.power > 1 ? 'heavy' : ''; n.textContent = e.blocked ? T.block : e.damage; if (this.row > 1) { const s = document.createElement('small'); s.textContent = T.hits(this.row); n.append(s); }
+    n.style.left = Math.min(86, Math.max(14, q[0] * 100 + (this.numbers = -(this.numbers || -1)) * 13)) + '%'; n.style.top = Math.min(80, Math.max(24, q[1] * 100 - 6)) + '%'; const box = $('hits'); while (box.childElementCount > 3) box.firstChild.remove(); box.append(n); setTimeout(() => n.remove(), 720);
+  },
+  /// A tap on the button takes the next view, a drag turns the camera freely.
+  view(mode) { stage.look(mode); this.keepView(); this.say(T.views[mode], '', 1.3, mode === VIEWS.length - 1 ? '' : T.drag); },
+  keepView() { this.data.cam = [stage.mode, Math.round(stage.az * 100) / 100, Math.round(stage.el * 100) / 100]; this.save(); },
   flash(c) { if (!c) return; const e = $('flash'); e.className = ''; void e.offsetWidth; e.className = c; },
   lost() {
-    // a new face opens the next round: neither the man who just won nor the one who opened this round
-    const f = this.fight, d = this.data, last = (d.who + f.foe.level - 1) % BOXERS; let w = (last + 1) % BOXERS; if (w === d.who) w = (w + 1) % BOXERS; d.who = w; d.extra = nextExtra(d.extra); this.save(); set('score', f.kos); set('line', this.newBest ? T.best : T.more(this.before + 1 - f.kos)); set('next', T.next(opponent(0, w).name)); set('upTitle', T.up); set('upText', T.ad); set('again', T.again); $('up').hidden = this.revived || !YT.canReward(); $('over').hidden = false; $('up').disabled = $('again').disabled = true;
+    // the next round opens with another style and another difficulty
+    const f = this.fight, d = this.data, last = (d.who + f.foe.level - 1) % BOXERS; let w = (last + 1) % BOXERS; if (w === d.who) w = (w + 1) % BOXERS; d.who = w; d.extra = nextExtra(d.extra); this.save(); set('score', f.kos); set('line', this.newBest ? T.best : T.more(this.before + 1 - f.kos)); { const n = 1 + Math.min(4, Math.floor(d.extra / .4)); set('next', T.next('★'.repeat(n) + '☆'.repeat(5 - n))); } set('upTitle', T.up); set('upText', T.ad); set('again', T.again); $('up').hidden = this.revived || !YT.canReward(); $('over').hidden = false; $('up').disabled = $('again').disabled = true;
     setTimeout(() => { if (!this.busy) $('up').disabled = $('again').disabled = false; }, 600);                // so that fast thumbs do not press a button by accident
   },
-  save() { YT.save({ v: 1, best: this.data.best, learned: this.data.learned, who: this.data.who, extra: this.data.extra }); },
+  save() { YT.save({ v: 1, best: this.data.best, learned: this.data.learned, who: this.data.who, extra: this.data.extra, cam: this.data.cam }); },
   async again() { if (this.busy || !this.fight.over) return; this.lock(true); await YT.between(); this.lock(false); this.begin(); },
   async getUp() { if (this.busy || !this.fight.over || this.revived) return; this.lock(true); const ok = await YT.reward(); this.lock(false); if (!ok) return; this.revived = true; this.thud = null; $('over').hidden = true; this.fight.getUp(); },
   lock(b) { this.busy = b; $('up').disabled = $('again').disabled = b; },
@@ -552,8 +576,13 @@ function controls() {
   c.addEventListener('pointermove', e => { const f = fingers.get(e.pointerId); if (!f || (f.used && blocker !== e.pointerId)) return; const x = e.clientX - f.x, y = e.clientY - f.y; if (Math.hypot(x, y) > 24) { f.used = true; stop(e.pointerId); game.swipe(x, y); } });
   c.addEventListener('pointerup', e => { sound.wake(); const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (blocker === e.pointerId) stop(e.pointerId); else if (f && !f.used) game.punch(f.x < c.clientWidth / 2); });
   c.addEventListener('pointercancel', e => { fingers.delete(e.pointerId); stop(e.pointerId); }); addEventListener('contextmenu', e => e.preventDefault());
-  const keys = { ArrowLeft: () => game.punch(true), ArrowRight: () => game.punch(false), ArrowDown: () => game.fight?.duck(), ArrowUp: () => game.fight && game.upper(), KeyA: () => game.fight?.punch('hook'), KeyD: () => game.fight?.punch('rearHook'), KeyS: () => game.fight?.duck(), KeyW: () => game.fight && game.upper(), Space: () => game.fight?.block(true) };
+  const keys = { ArrowLeft: () => game.punch(true), ArrowRight: () => game.punch(false), ArrowDown: () => game.fight?.duck(), ArrowUp: () => game.fight && game.upper(), KeyC: () => game.view((stage.mode + 1) % VIEWS.length), KeyA: () => game.fight?.punch('hook'), KeyD: () => game.fight?.punch('rearHook'), KeyS: () => game.fight?.duck(), KeyW: () => game.fight && game.upper(), Space: () => game.fight?.block(true) };
   addEventListener('keydown', e => { if (e.code === 'Escape' || e.metaKey || e.ctrlKey) return; if (game.fight?.over) { if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && document.activeElement?.tagName !== 'BUTTON' && !$('again').disabled) game.again(); return; } const k = keys[e.code]; if (k) { e.preventDefault(); if (!e.repeat) { sound.wake(); game.mouse = true; k(); } } });
+  const v = $('view'); let grip = null;
+  v.addEventListener('pointerdown', e => { if (e.button > 0 || grip) return; sound.wake(); try { v.setPointerCapture(e.pointerId); } catch { } grip = { id: e.pointerId, x: e.clientX, y: e.clientY, turned: false }; });
+  v.addEventListener('pointermove', e => { if (grip?.id !== e.pointerId) return; const x = e.clientX - grip.x, y = e.clientY - grip.y; if (!grip.turned && Math.hypot(x, y) < 8) return; grip.turned = true; stage?.turn(x * .009, y * .005); grip.x = e.clientX; grip.y = e.clientY; });
+  const release = e => { if (grip?.id !== e.pointerId) return; v.turned = grip.turned; if (grip.turned) game.keepView(); grip = null; }; v.addEventListener('pointerup', release); v.addEventListener('pointercancel', release);
+  v.addEventListener('click', () => { v.blur(); if (v.turned) { v.turned = false; return; } if (stage && game.fight) game.view((stage.mode + 1) % VIEWS.length); });
   addEventListener('keyup', e => { if (e.code === 'Space') game.fight?.block(false); }); addEventListener('blur', () => { fingers.clear(); blocker = null; game.fight?.block(false); }); $('again').addEventListener('click', () => { sound.wake(); game.again(); }); $('up').addEventListener('click', () => { sound.wake(); game.getUp(); });
 }
 
@@ -563,7 +592,7 @@ async function start() {
   sound.enable(YT.sound()); YT.onSound(on => sound.enable(on)); YT.onPause(() => game.pause()); YT.onResume(() => game.resume()); controls(); const first = () => { if (!first.done) { first.done = true; YT.firstFrame(); } }; requestAnimationFrame(first); setTimeout(first, 60);
   try { stage = new Stage($('ring')); } catch (e) { YT.error(e); set('loading', T.broken); return; } stage.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   performance.mark('shaders');
-  const views = room.map((r, i) => r.then(p => stage.addPicture(['wall', 'floor'][i], p)).catch(e => YT.error(e))), known = save.then(d => { game.data.best = Math.max(game.data.best, Number.isSafeInteger(d.best) ? d.best : 0); game.data.learned = Math.max(game.data.learned, Number(d.learned) || 0); if (!game.fight && Number.isInteger(d.who)) game.data.who = ((d.who % BOXERS) + BOXERS) % BOXERS; if (!game.fight && d.extra >= 0 && d.extra <= 2) game.data.extra = d.extra; if (query.has('new')) game.data.learned = 0; YT.score(game.data.best); if (game.fight && game.data.learned) { game.fight.teachDuck = false; game.before = game.data.best; } });
+  const views = room.map((r, i) => r.then(p => stage.addPicture(['wall', 'floor'][i], p)).catch(e => YT.error(e))), known = save.then(d => { game.data.best = Math.max(game.data.best, Number.isSafeInteger(d.best) ? d.best : 0); game.data.learned = Math.max(game.data.learned, Number(d.learned) || 0); if (!game.fight && Number.isInteger(d.who)) game.data.who = ((d.who % BOXERS) + BOXERS) % BOXERS; if (!game.fight && d.extra >= 0 && d.extra <= 2) game.data.extra = d.extra; if (!game.data.cam && Array.isArray(d.cam) && VIEWS[d.cam[0]] && d.cam.every(Number.isFinite)) { game.data.cam = d.cam; stage.look(...d.cam); } if (query.has('new')) game.data.learned = 0; YT.score(game.data.best); if (game.fight && game.data.learned) { game.fight.teachDuck = false; game.before = game.data.best; } });
   try { (await Promise.all(boxers)).forEach((m, i) => stage.addModel(['body', 'head', 'glove_l', 'glove_r'][i], m)); } catch (e) { YT.error(e); set('loading', T.broken); return; }
   performance.mark('boxers');
   await Promise.race([Promise.all([...views, known, language]), later(250)]);          // the rest may arrive during the fight
