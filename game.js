@@ -314,25 +314,79 @@ async function model(name) {
   return { n, m, skinned, low, size, stride, data, index };
 }
 
+// ring.js
+// The boxing ring: corner posts, pads and four ropes a side, built here so that nothing has to be downloaded.
+const SIDE = 2.45;          // from the middle to the ropes
+const ROPES = [.42, .76, 1.10, 1.42], PLAIN = [0, 0, 0], GEAR = [1, 0, 0], TRIM = [0, 1, 0], DARK = [0, 0, 1];
+/// Collects tubes and boxes, then packs them like the models that come from files.
+class Shape {
+  constructor() { this.v = []; this.i = []; }
+  tube(path, r, n, c, ao = 1) {
+    const at = this.v.length; path.forEach((p, k) => { const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d), t = d.map(x => x / L), up = Math.abs(t[1]) > .9 ? [1, 0, 0] : [0, 1, 0];
+      let s = [t[1] * up[2] - t[2] * up[1], t[2] * up[0] - t[0] * up[2], t[0] * up[1] - t[1] * up[0]]; const S = Math.hypot(...s); s = s.map(x => x / S); const u = [s[1] * t[2] - s[2] * t[1], s[2] * t[0] - s[0] * t[2], s[0] * t[1] - s[1] * t[0]];
+      for (let j = 0; j < n; j++) { const q = j / n * 2 * Math.PI, m = [0, 1, 2].map(i => s[i] * Math.cos(q) + u[i] * Math.sin(q)); this.v.push([p.map((x, i) => x + m[i] * r), m, c, ao]); } });
+    for (let k = 0; k + 1 < path.length; k++) for (let j = 0; j < n; j++) { const a = at + k * n + j, b = at + k * n + (j + 1) % n; this.i.push(a, a + n, b, b, a + n, b + n); }
+  }
+  box(o, x, z, h, c, round = .035) {          // an upright cushion with round edges: half axes x and z, half height h
+    const at = this.v.length, n = 20, rows = [[-h, .72, -.7], [-h + round, 1, -.15], [h - round, 1, .15], [h, .72, .7]]; const norm = a => { const L = Math.hypot(...a); return a.map(q => q / L); };
+    for (const [y, k, ny] of rows) for (let j = 0; j < n; j++) { const q = j / n * 2 * Math.PI, f = w => Math.sign(w) * Math.abs(w) ** .45, a = f(Math.cos(q)) * k, b = f(Math.sin(q)) * k; this.v.push([[o[0] + x[0] * a + z[0] * b, o[1] + y, o[2] + x[2] * a + z[2] * b], norm([x[0] / Math.hypot(...x) * Math.cos(q) + z[0] / Math.hypot(...z) * Math.sin(q), ny, x[2] / Math.hypot(...x) * Math.cos(q) + z[2] / Math.hypot(...z) * Math.sin(q)]), c, 1]); }
+    for (let k = 0; k < 3; k++) for (let j = 0; j < n; j++) { const a = at + k * n + j, b = at + k * n + (j + 1) % n; this.i.push(a, a + n, b, b, a + n, b + n); } for (const r of [0, 3]) for (let j = 1; j < n - 1; j++) this.i.push(at + r * n, at + r * n + j, at + r * n + j + 1);
+  }
+  pack() {
+    const low = [0, 1, 2].map(i => Math.min(...this.v.map(v => v[0][i]))), size = Math.max(...[0, 1, 2].map(i => Math.max(...this.v.map(v => v[0][i])) - low[i])), n = this.v.length, data = new Uint8Array(n * 16), w = new DataView(data.buffer);
+    this.v.forEach(([p, m, c, ao], k) => { for (let i = 0; i < 3; i++) { w.setUint16(k * 16 + i * 2, Math.round((p[i] - low[i]) / size * 65535), true); w.setInt8(k * 16 + 8 + i, Math.round(m[i] * 127)); data[k * 16 + 12 + i] = c[i] * 255; } data[k * 16 + 15] = ao * 255; });
+    return { n, m: this.i.length, skinned: false, low, size, stride: 16, data, index: new Uint16Array(this.i) };
+  }
+}
+/// One side, at z = -SIDE; the other three are the same, turned.
+function ropes() {
+  const s = new Shape(), e = SIDE - .13; for (const y of ROPES) { const p = []; for (let i = 0; i <= 10; i++) { const x = -1 + i / 5; p.push([x * e, y - .022 * (1 - x * x), -SIDE]); } s.tube(p, .021, 8, PLAIN); for (const x of [-1, 1]) s.tube([[x * e, y, -SIDE], [x * (e - .16), y - .004, -SIDE]], .029, 8, GEAR); }
+  for (const x of [-.8, .8]) s.tube(ROPES.map(y => [x, y - .02, -SIDE]), .009, 5, TRIM); return s.pack();
+}
+/// One corner, at (-SIDE, -SIDE), its cushion looks to the middle.
+function corner() {
+  const s = new Shape(), h = Math.SQRT1_2, o = SIDE + .06; s.tube([[-o, 0, -o], [-o, 1.62, -o]], .055, 12, DARK); s.tube([[-o, 0, -o], [-o, .03, -o]], .13, 12, DARK); for (const y of ROPES) s.tube([[-o, y, -o], [-o + .16, y, -o + .16]], .016, 6, TRIM);
+  const c = o - .15; s.box([-c, .94, -c], [.125 * h, 0, -.125 * h], [.06 * h, 0, .06 * h], .60, GEAR); return s.pack();
+}
+
 // stage.js
 // The old warehouse gym, the two boxers, camera, sparks and dust. Plain WebGL 2, no engine.
 const BLOOD = true;       // false: no blood at all, for a lower age rating
 const TONE = `vec3 tm(vec3 a){a=max(a*1.08,0.);a=clamp((a*(2.51*a+.03))/(a*(2.43*a+.59)+.14),0.,1.);return mix(1.055*pow(max(a,1e-5),vec3(1./2.4))-.055,a*12.92,step(a,vec3(.0031308)));}`;
 const HEAD = '#version 300 es\nprecision highp float;\n';
+// The lamp over the ring: every boxer throws a real shadow, on the floor, on the other one and on himself.
+const KEY = unit([-.18, 1.15, .70]), LAMP = { w: 2.7, h: 1.75, d: 4, W: 1280, H: 832 };
+const SHADE = `uniform highp sampler2DShadow dark;uniform mat4 lamp;uniform vec4 boom;uniform bool rich;const vec3 KEY=vec3(${KEY.map(v => v.toFixed(4)).join()});
+float lit(vec3 p,float r){vec3 s=(lamp*vec4(p,1.)).xyz*.5+.5;if(s.x<.01||s.y<.01||s.x>.99||s.y>.99||s.z>1.)return 1.;if(!rich)return texture(dark,s);vec2 t=r*vec2(1./${LAMP.W}.,1./${LAMP.H}.);
+return (texture(dark,s)*2.+texture(dark,s+vec3(t.x,t.y*.4,0.))+texture(dark,s+vec3(-t.x,-t.y*.4,0.))+texture(dark,s+vec3(-t.x*.4,t.y,0.))+texture(dark,s+vec3(t.x*.4,-t.y,0.)))/6.;}
+float noise(vec3 p){return .5+.25*sin(p.x+2.1*sin(p.y*.7+p.z*.4))*sin(p.y*1.3+1.7*sin(p.z*.9))+.25*sin(p.z*1.1+1.9*sin(p.x*.8+p.y*.5));}
+`;
 const BODY_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec4 k;layout(location=3) in uvec4 b;layout(location=4) in vec4 w;
-uniform mat4 vp,m,bones[15];uniform mat3 view;uniform vec3 eye,low;uniform float size;uniform bool skinned;out vec3 N,E;out vec4 C;
-void main(){mat4 M=skinned?bones[b.x]*w.x+bones[b.y]*w.y+bones[b.z]*w.z+bones[b.w]*w.w:m;vec4 q=M*vec4(p*size+low,1.);N=view*(mat3(M)*n);E=view*(eye-q.xyz);C=k;gl_Position=vp*q;}`;
-const BODY_F = HEAD + TONE + `in vec3 N,E;in vec4 C;uniform mat3 view;uniform vec3 skinC,gearC,trimC;uniform float gloss,glow,fade,shade;out vec4 o;
-void main(){if(shade>0.){o=vec4(0.,0.,0.,shade);return;}vec3 k=smoothstep(.42,.58,C.xyz),n=normalize(N),e=normalize(E);float ao=C.w,base=max(0.,1.-k.x-k.y-k.z);vec3 al=skinC*base+gearC*k.x+trimC*k.y+vec3(.028,.028,.034)*k.z;
-vec3 kl=normalize(view*vec3(-.55,1.,.62)),up=view*vec3(0.,1.,0.);float d=max(dot(n,kl),0.)*mix(.45,1.,ao),f=max(dot(n,e),0.),sp=pow(max(dot(n,normalize(kl+e)),0.),mix(26.,55.,step(.4,gloss)))*gloss*ao;
-float L=(d*1.25+(.15+.10*dot(n,up))*ao+.22*f*ao)*.86,r=1.-f,s=abs(n.x),rim=(r*r*(.25+1.1*s*s)*.95+r*r*r*r*.7)*ao;vec3 c=al*L+sp*.8+rim*vec3(.62,.50,.36)*.55;c+=glow*vec3(1.6,.42,.10)*(.35+.9*r);o=vec4(tm(vec3(c.x*1.06,c.y,c.z*.93)*fade),1.);}`;
-const FLAT_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec2 t;layout(location=2) in vec4 c;uniform mat4 vp;out vec2 T;out vec4 C;void main(){T=t;C=c;gl_Position=vp*vec4(p,1.);}`;
-const FLAT_F = HEAD + TONE + `in vec2 T;in vec4 C;uniform sampler2D map;uniform int kind;out vec4 o;
-void main(){float r=length(T-.5)*2.;if(kind==0)o=vec4(tm(texture(map,T).rgb*C.rgb),1.);else if(kind==1)o=C*vec4(1.,1.,1.,r<.35?mix(1.,.4,r/.35):.4*max(0.,1.-(r-.35)/.65));else if(kind==2)o=vec4(0.,0.,0.,C.a*(r<.45?mix(.78,.42,r/.45):.42*max(0.,1.-(r-.45)/.55)));else if(kind==5)o=vec4(tm(C.rgb),C.a*(1.-smoothstep(.8,1.,r)));else if(kind==3){o=texture(map,T)*C;}else o=vec4(tm(C.rgb),1.);}`;
+uniform mat4 vp,m,bones[15];uniform vec3 eye,low;uniform float size;uniform bool skinned;out vec3 N,E,P,O;out vec4 C;
+void main(){mat4 M=skinned?bones[b.x]*w.x+bones[b.y]*w.y+bones[b.z]*w.z+bones[b.w]*w.w:m;O=p*size+low;vec4 q=M*vec4(O,1.);N=mat3(M)*n;E=eye-q.xyz;P=q.xyz;C=k;gl_Position=vp*q;}`;
+const DARK_F = '#version 300 es\nprecision mediump float;void main(){}';
+const BODY_F = HEAD + TONE + SHADE + `in vec3 N,E,P,O;in vec4 C;uniform vec3 skinC,gearC,trimC;uniform float gloss,glow,fade,alpha,sweat;out vec4 o;
+void main(){vec3 k=smoothstep(.42,.58,C.xyz),n=normalize(N),e=normalize(E);float ao=C.w,base=max(0.,1.-k.x-k.y-k.z),f=max(dot(n,e),0.),r=1.-f;vec3 al=skinC*base+gearC*k.x+trimC*k.y+vec3(.028,.028,.034)*k.z;
+float s=lit(P+n*.014,1.3),kd=dot(n,KEY),d=max(kd,0.)*s,wet=rich?sweat*base*smoothstep(.35,.75,noise(O*41.)*.6+noise(O.zxy*97.)*.4):0.;
+vec3 L=vec3(1.46,1.34,1.17)*d*mix(.55,1.,ao)+(mix(vec3(.10,.075,.06),vec3(.13,.16,.22),n.y*.5+.5)+.20*f)*ao;
+// two lamps behind the ring draw the outline: cold on one side, warm on the other
+vec3 B=normalize(vec3(.75,.55,-.9)),A=normalize(vec3(-.95,.45,-.5));float edge=r*r*ao;L+=vec3(.30,.55,1.25)*max(dot(n,B),0.)*(.25+1.6*edge)+vec3(1.1,.62,.30)*max(dot(n,A),0.)*(.12+1.3*edge);
+vec3 h=normalize(KEY+e);float g=gloss+wet*.55,nh=max(dot(n,h),0.),F=.35+.65*r*r*r*r*r;vec3 c=al*L+vec3(1.,.94,.82)*s*step(0.,kd)*ao*(pow(nh,22.)*g*.55+pow(nh,140.)*(g*g*2.2+wet*1.1));
+// the strip lights of the gym mirror in leather and sweat
+vec3 q=reflect(-e,n);float bar=smoothstep(.16,.02,abs(q.x-.15))*smoothstep(.35,.6,q.y)+.7*smoothstep(.13,.02,abs(q.z+.55))*smoothstep(.15,.4,q.y);c+=bar*g*g*F*ao*vec3(.80,.86,1.)*.9+edge*edge*g*vec3(.5,.55,.65)*.5;
+vec3 b=boom.xyz-P;c+=boom.w*max(dot(n,normalize(b))*.8+.2,0.)/(1.+9.*dot(b,b))*(al+.05)*vec3(3.4,2.3,1.2);
+c=mix(c,dot(c,vec3(.4))*vec3(1.,.22,.03),min(glow,1.))+glow*vec3(1.7,.30,.03)*(.35+.9*r);o=vec4(tm(c*fade),alpha);}`;
+const FLAT_V = HEAD + `layout(location=0) in vec3 p;layout(location=1) in vec2 t;layout(location=2) in vec4 c;uniform mat4 vp;out vec2 T;out vec4 C;out vec3 P;void main(){T=t;C=c;P=p;gl_Position=vp*vec4(p,1.);}`;
+const FLAT_F = HEAD + TONE + SHADE + `in vec2 T;in vec4 C;in vec3 P;uniform sampler2D map;uniform vec3 eye;uniform int kind;out vec4 o;
+void main(){float r=length(T-.5)*2.;if(kind==0){float up=exp(-pow(P.y-1.5,2.)*.55);o=vec4(tm(texture(map,T).rgb*C.rgb*(.75+.75*up)+vec3(.016,.010,.005)*up),1.);}
+else if(kind==1)o=C*vec4(1.,1.,1.,r<.35?mix(1.,.4,r/.35):.4*max(0.,1.-(r-.35)/.65));else if(kind==2)o=vec4(0.,0.,0.,C.a*(r<.45?mix(.78,.42,r/.45):.42*max(0.,1.-(r-.45)/.55)));else if(kind==5)o=vec4(tm(C.rgb),C.a*(1.-smoothstep(.8,1.,r)));else if(kind==3){o=texture(map,T)*C;}
+else if(kind==6){vec3 a=texture(map,T).rgb*C.rgb,e=normalize(eye-P),h=normalize(KEY+e);float pool=exp(-dot(P.xz,P.xz)*.17),s=lit(P+vec3(0.,.01,0.),2.6);vec3 b=boom.xyz-P;
+o=vec4(tm(a*(vec3(1.62,1.48,1.26)*pool*s+vec3(.15,.18,.24)*(.35+.65*pool)+boom.w*vec3(1.5,1.,.5)/(1.+3.*dot(b,b)))+vec3(.9,.85,.75)*pow(max(h.y,0.),30.)*.045*pool*s*C.a),1.);}
+else o=vec4(tm(C.rgb),1.);}`;
 
 /// Where the player may look from: angle round the ring and height.
 const VIEWS = [[-1.08, .27], [-2, .46], [0, .10]];
-const TILT = [.42, .46];     // the lamp stands to the left in front: this is how far shadows lean
+const HOOK = [-3.45, 2.95, -2.75];        // where the heavy bag hangs
 
 class Figure {
   constructor(mirrored) { this.mirrored = mirrored; this.last = null; this.sway = [-.5, -.75, 0]; this.glow = [0, 0]; this.flash = 0; this.trim = [.85, .85, .85]; }
@@ -353,21 +407,24 @@ class Stage {
   constructor(canvas) {
     this.canvas = canvas; this.me = new Figure(false); this.foe = new Figure(true); this.me.paint([.24, .24, .26], [.78, .014, .018], [.010, .10, .80], BLUE);
     this.rest = makeRig(pose('REST'), false, false); this.models = {}; this.pictures = {}; this.gpu = {}; this.tex = {}; this.parts = [];
-    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4], mode: 0, az: VIEWS[0][0], el: VIEWS[0][1], azNow: VIEWS[0][0], elNow: VIEWS[0][1], vp: null });
-    const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance' }); if (!gl) throw new Error('WebGL 2 is missing');
+    Object.assign(this, { shake: 0, kick: 0, clock: 0, bagPush: 0, bagAt: -10, burstAt: -10, burst: [0, 0, 0], burstSize: 1, burstTint: [1, 1, 1], side: 0, mid: 0, flashFoe: 0, flashMe: 0, quality: 1, rich: true, slow: 1 / 60, count: 0, before: 0, settled: false, eye: [0, 1, 4], boom: [0, 1, 0, 0], motes: Array.from({ length: 46 }, () => [Math.random(), Math.random(), Math.random(), Math.random()]), mode: 0, az: VIEWS[0][0], el: VIEWS[0][1], azNow: VIEWS[0][0], elNow: VIEWS[0][1], vp: null });
+    const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' }); if (!gl) throw new Error('WebGL 2 is missing');
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.start(); }); this.start();
   }
   start() {
     const gl = this.gl; this.gpu = {}; this.tex = {};
     const program = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); gl.attachShader(p, o); } gl.linkProgram(p); return p; };
     const ready = p => { if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('shader: ' + gl.getProgramInfoLog(p) + gl.getAttachedShaders(p).map(s => gl.getShaderInfoLog(s)).join()); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n); } return { p, u }; };
-    gl.vertexAttribI4ui(3, 0, 0, 0, 0); const a = program(BODY_V, BODY_F), b = program(FLAT_V, FLAT_F); this.body = ready(a); this.flat = ready(b);
+    gl.vertexAttribI4ui(3, 0, 0, 0, 0); const a = program(BODY_V, BODY_F), b = program(FLAT_V, FLAT_F), c = program(BODY_V, DARK_F); this.body = ready(a); this.flat = ready(b); this.dark = ready(c);
+    for (const { p, u } of [this.body, this.flat]) { gl.useProgram(p); gl.uniform1i(u.dark, 1); } this.shadow = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shadow); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, LAMP.W, LAMP.H, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v); gl.activeTexture(gl.TEXTURE0);
+    this.night = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.night); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadow, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.quads = gl.createVertexArray(); gl.bindVertexArray(this.quads); this.buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer); for (const [i, n, o] of [[0, 3, 0], [1, 2, 12], [2, 4, 20]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 36, o); }
-    this.tex.none = this.upload(null, [14, 11, 10, 255]); this.tex.star = this.upload(star()); for (const n in this.models) this.addModel(n, this.models[n]); for (const n in this.pictures) this.addPicture(n, this.pictures[n]);
+    this.tex.none = this.upload(null, [14, 11, 10, 255]); this.tex.star = this.upload(star()); this.tex.mat = this.upload(canvas()); this.models.ropes ??= ropes(); this.models.corner ??= corner(); for (const n in this.models) this.addModel(n, this.models[n]); for (const n in this.pictures) this.addPicture(n, this.pictures[n]);
   }
   upload(image, colour) {
     const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); if (!image) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(colour)); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); return t; }
-    const photo = !(image instanceof HTMLCanvasElement); gl.texImage2D(gl.TEXTURE_2D, 0, photo ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const photo = !(image instanceof HTMLCanvasElement) || image.width > 256; gl.texImage2D(gl.TEXTURE_2D, 0, photo ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const x = gl.getExtension('EXT_texture_filter_anisotropic'); if (x && photo) gl.texParameterf(gl.TEXTURE_2D, x.TEXTURE_MAX_ANISOTROPY_EXT, 8); return t;
   }
   addPicture(n, image) { this.pictures[n] = image; if (!this.lost) this.tex[n] = this.upload(image); }
@@ -383,7 +440,7 @@ class Stage {
     if (e.t !== 'hit') return; const to = e.mine ? this.foe : this.me, from = e.mine ? this.me : this.foe, fist = from.rig.fists[REAR[e.move] ? 1 : 0], p = e.blocked ? fist : mul(add(to.rig.headAt, fist), .5);
     this.hitAt = p; if (e.blocked) this.shake = Math.max(this.shake, .3); else {
       this.shake = Math.max(this.shake, e.power * (e.mine ? 1.05 : 1.3)); this.kick = e.power * (e.mine ? 1 : -.6); if (e.mine) this.flashFoe = 1; else this.flashMe = 1;
-      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock;
+      this.burst = add(p, mul(unit(sub(this.eye, p)), .25)); this.burstTint = e.mine ? [1, 1, 1] : [1, .45, .35]; const heavy = e.power > 1; this.burstSize = (heavy ? .8 + e.power * .6 : .5 + e.power * .5); if (heavy) this.blood(p, to.mirrored ? 1 : -1, 6 + Math.round(e.power * 5)); this.burstAt = this.clock; this.boom = [...add(p, mul(unit(sub(this.eye, p)), .12)), heavy ? .85 : .45];
       const c = e.mine ? [1, .85, .5] : [1, .4, .3]; for (let i = 0; i < (heavy ? 40 : 22); i++) { const d = unit([Math.random() - .5, Math.random() - .5, Math.random() - .5]); this.parts.push({ p, v: mul(d, 1.4 + Math.random() * 1.8), life: .14 + Math.random() * .12, age: 0, c, spark: true }); }
     }
     this.puff(p);
@@ -409,15 +466,16 @@ class Stage {
     const soft = Math.min(1, dt * 10); this.azNow += (this.az - this.azNow) * soft; this.elNow += (this.el - this.elNow) * soft;
     const shape = Math.max(.46, this.canvas.width / this.canvas.height), wide = Math.abs(Math.cos(this.azNow)), room = (GAP / 2 * wide + .42 + Math.max(0, wide - .5) * .4) / (.4245 * shape);      // far enough away for both boxers on a narrow phone
     const c = Math.cos(this.azNow), lean = c < 0 ? c * .8 : Math.min(.155, c * .33) * (1 - c * c);            // keeps both boxers in the middle from every side
-    const go = (a, b) => a + (b - a) * s, az = go(this.azNow, .72), el = go(this.elNow, .10), D = go(Math.max(3.7, room), 5.3) - this.kick * .2, aim = [this.mid + (1 - s) * lean + s * (f.over ? -.25 : .55), 1.02 - .22 * s, 0], k = this.calm ? .25 : 1, j = mul([Math.sin(clock * 91), Math.sin(clock * 77 + 1), 0], this.shake * .022 * k);
+    const drift = this.calm ? 0 : 1, go = (a, b) => a + (b - a) * s, az = go(this.azNow, .72) + drift * .035 * Math.sin(clock * .55), el = go(this.elNow, .10) + drift * .012 * Math.sin(clock * .8), D = go(Math.max(3.7, room), 5.3) - this.kick * .2, aim = [this.mid + (1 - s) * lean + s * (f.over ? -.25 : .55), 1.02 - .22 * s, 0], k = this.calm ? .25 : 1, j = mul([Math.sin(clock * 91), Math.sin(clock * 77 + 1), 0], this.shake * .022 * k);
     this.eye = add(add(aim, mul([Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], D)), j); this.aim = add(aim, mul(j, .4));
-    this.eye = [clamp(this.eye[0], -4.1, 4.1), Math.max(.15, this.eye[1]), clamp(this.eye[2], -2.4, 5.8)];
+    this.eye = [clamp(this.eye[0], -4.7, 4.7), Math.max(.15, this.eye[1]), clamp(this.eye[2], -3.1, 6.2)];
     for (const q of this.parts) { q.age += dt; q.v = q.blood ? add(q.v, [0, -6.5 * dt, 0]) : q.spark ? add(q.v, [0, -5 * dt, 0]) : add(mul(q.v, 1 - dt * 1.5), [0, .2 * dt, 0]); q.p = add(q.p, mul(q.v, dt)); } this.parts = this.parts.filter(q => q.age < q.life && !(q.blood && q.p[1] < .01)); this.fit(real); if (!this.lost) this.draw();
   }
   /// Sharp on every screen; a slow phone gets fewer pixels before it gets fewer pictures a second.
   fit(real) {
     if (real) { this.slow = this.slow * .97 + real * .03; if (++this.count > 90 && !this.settled) {
       if (this.before && this.slow > this.before * .92) { this.quality = this.was; this.settled = true; }        // fewer pixels did not help (a screen held at 30 pictures a second): back to sharp
+      else if (this.slow > .0215 && this.rich) this.rich = false;           // simple shadows and skin first
       else if (this.slow > .0215 && this.quality > .55) { this.before = this.slow; this.was = this.quality; this.quality *= .82; } else this.before = 0; this.count = 0; } } else this.count = 0;
     const c = this.canvas, dpr = window.devicePixelRatio || 1, r = Math.max(1, Math.min(dpr, 2.5) * this.quality), most = Math.min(1, 2600 / Math.max(c.clientWidth * r, c.clientHeight * r)), w = Math.max(1, Math.round(c.clientWidth * r * most)), h = Math.max(1, Math.round(c.clientHeight * r * most)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   }
@@ -425,25 +483,36 @@ class Stage {
     const gl = this.gl, { width: W, height: H } = this.canvas, aspect = W / H, z = unit(sub(this.eye, this.aim)), x = unit(cross([0, 1, 0], z)), y = cross(z, x); this.x = x; this.y = y;
     let t = Math.tan(23 * Math.PI / 180); if (aspect < .46) t *= .46 / aspect;                    // very narrow windows: step back, both boxers stay in the picture
     const n = .1, far = 30, proj = [1 / (t * aspect), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -(far + n) / (far - n), -1, 0, 0, -2 * far * n / (far - n), 0], view = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, this.eye), -dot(y, this.eye), -dot(z, this.eye), 1], vp = this.vp = times(proj, view);
-    gl.viewport(0, 0, W, H); gl.clearColor(.09, .09, .1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.disable(gl.CULL_FACE);
-    gl.useProgram(this.flat.p); gl.uniformMatrix4fv(this.flat.u.vp, false, vp); const A = [0, 0, -1], X = [1, 0, 0], Zp = [0, 0, 1], U = [0, 1, 0];
-    this.quad(0, this.tex.wall, [[[0, 2.15, -2.6], X, U, 8.6, 4.3, [1, 1, 1, 1]], [[4.3, 2.15, 1.7], Zp, U, 8.6, 4.3, [1, 1, 1, 1]], [[-4.3, 2.15, 1.7], A, U, 8.6, 4.3, [1, 1, 1, 1]], [[0, 2.15, 6], [-1, 0, 0], U, 8.6, 4.3, [1, 1, 1, 1]]]); this.quad(0, this.tex.floor, [[[0, 0, 1.5], X, A, 9, 9, [1.15, 1.15, 1.15, 1]]]);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    const shades = []; for (const g of [this.me, this.foe]) [g.rig.hips, ...g.rig.feet].forEach((q, i) => shades.push([[q[0], .006 + i * .001, q[2]], X, A, i ? .34 : .95, (i ? .34 : .95) * .72, [0, 0, 0, clamp(1 - Math.max(0, q[1] - (i ? .15 : .95)) * .8, 0, 1)]])); this.quad(2, null, shades);
-    // the shadow of each boxer: his whole body laid flat on the floor, once per pixel
-    const b = this.body.u; gl.useProgram(this.body.p); gl.uniformMatrix4fv(b.vp, false, times(vp, mat([1, 0, 0], [TILT[0], 0, -TILT[1]], [0, 0, 1], [0, .014, 0]))); gl.uniform1f(b.shade, .42); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-    for (const { rig: r } of [this.me, this.foe]) { gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); this.model('head', r.head); this.model('glove_l', r.gloves[0]); this.model('glove_r', r.gloves[1]); } gl.disable(gl.STENCIL_TEST); gl.uniform1f(b.shade, 0);
+    const A = [0, 0, -1], X = [1, 0, 0], U = [0, 1, 0], Zp = [0, 0, 1], hang = this.clock - this.bagAt, swing = .012 * Math.sin(this.clock * 1.1) + (hang < 6 ? this.bagPush * Math.exp(-.9 * hang) * Math.sin(4.2 * hang) : 0), bag = times(times(moved(...HOOK), mat([Math.cos(swing), Math.sin(swing), 0], [-Math.sin(swing), Math.cos(swing), 0], Zp, [0, 0, 0])), moved(0, -HOOK[1], 0));
+    // first the lamp looks at the boxers: what it cannot see lies in the shadow
+    const la = unit(cross(U, KEY)), lb = cross(KEY, la), lo = [this.mid, .8, 0], row = (v, k) => [v[0] / k, v[1] / k, v[2] / k, -dot(v, lo) / k], [r0, r1, r2] = [row(la, LAMP.w), row(lb, LAMP.h), row(KEY, -LAMP.d)], lamp = [0, 1, 2, 3].flatMap(i => [r0[i], r1[i], r2[i], i === 3 ? 1 : 0]);
+    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, this.night); gl.viewport(0, 0, LAMP.W, LAMP.H); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
+    this.now = this.dark; gl.useProgram(this.dark.p); gl.uniformMatrix4fv(this.dark.u.vp, false, lamp); for (const { rig: r } of [this.me, this.foe]) { gl.uniformMatrix4fv(this.dark.u.bones, false, r.skin.flat()); this.model('body', null); this.model('head', r.head); this.model('glove_l', r.gloves[0]); this.model('glove_r', r.gloves[1]); }
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shadow); gl.activeTexture(gl.TEXTURE0); this.now = this.body;
+    const flash = [...this.boom.slice(0, 3), this.boom[3] * Math.max(0, 1 - (this.clock - this.burstAt) * 5.5)];
+    gl.viewport(0, 0, W, H); gl.clearColor(.03, .03, .035, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const F = this.flat.u, b = this.body.u;
+    gl.useProgram(this.body.p); gl.uniformMatrix4fv(b.vp, false, vp); gl.uniformMatrix4fv(b.lamp, false, lamp); gl.uniform3fv(b.eye, this.eye); gl.uniform4fv(b.boom, flash); gl.uniform1f(b.alpha, 1); gl.uniform1f(b.sweat, 0); gl.uniform1i(b.rich, this.rich ? 1 : 0);
+    gl.useProgram(this.flat.p); gl.uniform1i(F.rich, this.rich ? 1 : 0); gl.uniformMatrix4fv(F.vp, false, vp); gl.uniformMatrix4fv(F.lamp, false, lamp); gl.uniform3fv(F.eye, this.eye); gl.uniform4fv(F.boom, flash); const w = 9.9, y0 = 2.475, one = [1, 1, 1, 1];
     gl.useProgram(this.flat.p); gl.disable(gl.BLEND); gl.depthMask(true); for (const g of [this.me, this.foe]) this.tail(g);
-    gl.useProgram(this.body.p); gl.enable(gl.CULL_FACE); gl.uniformMatrix4fv(b.vp, false, vp); gl.uniformMatrix3fv(b.view, false, [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]); gl.uniform3fv(b.eye, this.eye); gl.uniform1f(b.fade, 1);
-    for (const g of [this.me, this.foe]) { const r = g.rig; gl.frontFace(g.mirrored ? gl.CW : gl.CCW); gl.uniform3fv(b.skinC, g.skin); gl.uniform3fv(b.trimC, g.trim); gl.uniform3fv(b.gearC, g.gear[0]); gl.uniform1f(b.gloss, .2); gl.uniform1f(b.glow, g.flash * .35);
-      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); this.model('head', r.head); gl.uniform1f(b.gloss, .5); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
-    if (this.gpu.bag) { const q = this.clock - this.bagAt, a = .012 * Math.sin(this.clock * 1.1) + (q < 6 ? this.bagPush * Math.exp(-.9 * q) * Math.sin(4.2 * q) : 0); gl.frontFace(gl.CCW); gl.uniform3fv(b.skinC, [.36, .175, .07]); gl.uniform1f(b.gloss, .24); gl.uniform1f(b.glow, 0); gl.uniform1f(b.fade, .55); this.model('bag', times(times(moved(-3, 2.95, -1.75), mat([Math.cos(a), Math.sin(a), 0], [-Math.sin(a), Math.cos(a), 0], [0, 0, 1], [0, 0, 0])), moved(0, -2.95, 0))); }
+    gl.useProgram(this.body.p); gl.enable(gl.CULL_FACE); gl.uniform1f(b.fade, 1);
+    for (const g of [this.me, this.foe]) { const r = g.rig; gl.frontFace(g.mirrored ? gl.CW : gl.CCW); gl.uniform3fv(b.skinC, g.skin); gl.uniform3fv(b.trimC, g.trim); gl.uniform3fv(b.gearC, g.gear[0]); gl.uniform1f(b.gloss, .26); gl.uniform1f(b.sweat, 1); gl.uniform1f(b.glow, g.flash * .35);
+      gl.uniformMatrix4fv(b.bones, false, r.skin.flat()); this.model('body', null); gl.uniform3fv(b.gearC, g.band); this.model('head', r.head); gl.uniform1f(b.gloss, .78); gl.uniform1f(b.sweat, 0); for (let i = 0; i < 2; i++) { gl.uniform3fv(b.gearC, g.gear[i]); gl.uniform1f(b.glow, g.glow[i]); this.model(i ? 'glove_r' : 'glove_l', r.gloves[i]); } }
+    if (this.gpu.bag) { gl.frontFace(gl.CCW); gl.uniform3fv(b.skinC, [.36, .175, .07]); gl.uniform1f(b.gloss, .34); gl.uniform1f(b.glow, 0); gl.uniform1f(b.fade, .5); this.model('bag', bag); }
+    gl.disable(gl.CULL_FACE); gl.useProgram(this.flat.p);
+    this.quad(0, this.tex.wall, [[[0, y0, -3.4], X, U, w, 4.95, one], [[4.95, y0, 1.55], Zp, U, w, 4.95, one], [[-4.95, y0, 1.55], A, U, w, 4.95, one], [[0, y0, 6.5], [-1, 0, 0], U, w, 4.95, one]]);
+    this.quad(6, this.tex.floor, [[[0, -.02, 1.55], X, A, w, w, [.9, .9, .9, 1.6]]]); this.quad(6, this.tex.mat, [[[0, 0, 0], X, A, SIDE * 2 + .5, SIDE * 2 + .5, one]]);
+    gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); const shades = []; for (const g of [this.me, this.foe]) [g.rig.hips, ...g.rig.feet].forEach((q, i) => shades.push([[q[0], .006 + i * .001, q[2]], X, A, i ? .34 : .95, (i ? .34 : .95) * .72, [0, 0, 0, (i ? .85 : .42) * clamp(1 - Math.max(0, q[1] - (i ? .15 : .95)) * .8, 0, 1)]])); this.quad(2, null, shades);
+    gl.disable(gl.BLEND); gl.depthMask(true); gl.useProgram(this.body.p);
+    // the ring; ropes and posts between the camera and the boxers fade away
+    gl.disable(gl.CULL_FACE); gl.uniform1f(b.glow, 0); gl.uniform1f(b.fade, .8); gl.uniform1f(b.gloss, .3); gl.uniform3fv(b.skinC, [.66, .64, .60]); gl.uniform3fv(b.trimC, [.5, .5, .5]); const show = [0, 1, 2, 3].map(i => { const n = [[0, -1], [1, 0], [0, 1], [-1, 0]][i]; return clamp((SIDE - .05 - this.eye[0] * n[0] - this.eye[2] * n[1]) / .5, 0, 1); });
+    for (let i = 0; i < 4; i++) { const c = [1, 0, -1, 0][i], s = [0, 1, 0, -1][i], m = mat([c, 0, s], U, [-s, 0, c], [0, 0, 0]), at = [-SIDE * c + SIDE * s, -SIDE * s - SIDE * c], far = clamp((Math.hypot(at[0] - this.eye[0], at[1] - this.eye[2]) - 1.7) / .6, 0, 1), a = Math.max(show[i], show[(i + 3) % 4]) * far;
+      gl.uniform3fv(b.gearC, [[.60, .60, .62], [.012, .06, .62], [.60, .60, .62], [.70, .012, .016]][i]); for (const [n, k] of [['ropes', show[i]], ['corner', a]]) { if (k <= .01) continue; if (k < 1) gl.enable(gl.BLEND); gl.uniform1f(b.alpha, k); this.model(n, m); gl.disable(gl.BLEND); } } gl.uniform1f(b.alpha, 1);
     gl.disable(gl.CULL_FACE); gl.useProgram(this.flat.p); gl.enable(gl.BLEND); gl.depthMask(false); const dust = [], sparks = [], drops = [];
     for (const q of this.parts) { const k = 1 - q.age / q.life; if (q.blood) { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; drops.push([q.p, a, cross(z, a), q.size * (1 + L * .5), q.size, [...q.c, Math.min(1, k * 3)]]); } else if (!q.spark) { const s = q.size * (1.6 + q.age * 2) * 2; dust.push([q.p, x, y, s, s, [...q.c, .10 * k]]); } else { const v = sub(q.v, mul(z, dot(q.v, z))), L = len(v), a = L > .01 ? mul(v, 1 / L) : x; sparks.push([q.p, a, cross(z, a), .03 + L * .06, .016, [...q.c, k]]); } }
-    this.quad(1, null, dust); this.quad(5, null, drops); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); this.quad(1, null, sparks);
+    for (const [a, c, d, e] of this.motes) { const q = this.clock * (.02 + e * .03); sparks.push([[a * 5 - 2.5 + .2 * Math.sin(q * 9 + e * 6), .3 + (c + q) % 1 * 2.3, d * 5 - 2.6], x, y, .018, .018, [1, .85, .6, .10 + .14 * e]]); } this.quad(1, null, dust); this.quad(5, null, drops); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); this.quad(1, null, sparks);
     const q = 1 - (this.clock - this.burstAt) * 9; if (q > 0) { gl.disable(gl.DEPTH_TEST); this.quad(3, this.tex.star, [[this.burst, x, y, .8 * this.burstSize, .8 * this.burstSize, [...this.burstTint, q]]]); } gl.depthMask(true); gl.bindVertexArray(null);
   }
-  model(n, m) { const g = this.gpu[n], gl = this.gl, u = this.body.u; if (!g) return; gl.uniform1i(u.skinned, m ? 0 : 1); if (m) gl.uniformMatrix4fv(u.m, false, m); gl.uniform3fv(u.low, g.low); gl.uniform1f(u.size, g.size); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0); }
+  model(n, m) { const g = this.gpu[n], gl = this.gl, u = this.now.u; if (!g) return; gl.uniform1i(u.skinned, m ? 0 : 1); if (m) gl.uniformMatrix4fv(u.m, false, m); gl.uniform3fv(u.low, g.low); gl.uniform1f(u.size, g.size); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0); }
   /// Flat pieces: centre, direction right, direction up, width, height, colour.
   quad(kind, tex, list) {
     if (!list.length) return; const gl = this.gl, d = new Float32Array(list.length * 54); let o = 0;
@@ -460,10 +529,17 @@ function star() {
   const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.translate(128, 128); for (let i = 0; i < 16; i++) { const l = i % 2 ? 74 : 122, w = i % 2 ? 5 : 7; x.save(); x.rotate(i * Math.PI / 8 + (i % 4 === 1 ? .1 : 0)); x.fillStyle = 'rgba(255,237,191,.95)'; x.beginPath(); x.moveTo(0, -w); x.lineTo(l, 0); x.lineTo(0, w); x.fill(); x.restore(); }
   const g = x.createRadialGradient(0, 0, 0, 0, 0, 64); g.addColorStop(0, '#fff'); g.addColorStop(.35, 'rgba(255,255,255,.4)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(-64, -64, 128, 128); return c;
 }
+/// The canvas of the ring: worn cloth, a coloured border, the name in the middle.
+function canvas() {
+  const c = document.createElement('canvas'), S = c.width = c.height = 1024, x = c.getContext('2d'), rnd = (a, b) => a + Math.random() * (b - a); x.fillStyle = '#6f757e'; x.fillRect(0, 0, S, S);
+  for (let i = 0; i < 90; i++) { const r = rnd(30, 170), a = rnd(0, S), b = rnd(0, S), g = x.createRadialGradient(a, b, 0, a, b, r), k = i % 3 ? '40,42,48' : '190,190,185'; g.addColorStop(0, `rgba(${k},${rnd(.04, .13)})`); g.addColorStop(1, `rgba(${k},0)`); x.fillStyle = g; x.fillRect(a - r, b - r, 2 * r, 2 * r); }
+  x.lineCap = 'round'; for (let i = 0; i < 90; i++) { const a = rnd(120, S - 120), b = rnd(120, S - 120), q = rnd(0, 6.3), l = rnd(8, 46); x.strokeStyle = `rgba(30,30,34,${rnd(.03, .13)})`; x.lineWidth = rnd(1, 5); x.beginPath(); x.moveTo(a, b); x.quadraticCurveTo(a + Math.cos(q) * l * .5 + rnd(-6, 6), b + Math.sin(q) * l * .5 + rnd(-6, 6), a + Math.cos(q) * l, b + Math.sin(q) * l); x.stroke(); }
+  x.strokeStyle = 'rgba(150,18,22,.85)'; x.lineWidth = 12; x.beginPath(); x.arc(S / 2, S / 2, 215, 0, 7); x.stroke(); x.strokeStyle = '#232a38'; x.lineWidth = 88; x.strokeRect(0, 0, S, S); x.strokeStyle = 'rgba(150,18,22,.9)'; x.lineWidth = 8; x.strokeRect(52, 52, S - 104, S - 104); return c;
+}
 
 // youtube.js
 // Everything that talks to YouTube. Outside YouTube the same game runs with the browser's own storage and without ads.
-const yt = typeof ytgame !== 'undefined' && ytgame.IN_PLAYABLES_ENV ? ytgame : null, REWARD = 'get-up-3f0c7a52-6b1e-4d0b-9a35-2f8e51c4d7a9', quiet = p => Promise.resolve(p).catch(() => {});
+const yt = typeof ytgame !== 'undefined' && ytgame.IN_PLAYABLES_ENV ? ytgame : null, REWARD = 'get-up-3f0c7a52-6b1e-4d0b-9a35-2f8e51c4d7a9', LESSON = 'cVqBW7n9JYg', quiet = p => Promise.resolve(p).catch(() => {});
 const YT = {
   inside: !!yt, loaded: false, sent: 0,
   firstFrame() { yt?.game.firstFrameReady(); }, ready() { yt?.game.gameReady(); },
@@ -475,6 +551,9 @@ const YT = {
   onPause(f) { yt?.system.onPause(f); }, onResume(f) { yt?.system.onResume(f); },
   async language() { try { return yt ? await yt.system.getLanguage() : new URLSearchParams(location.search).get('lang') ?? 'en'; } catch { return 'en'; } },
   canReward() { return !!yt?.ads?.requestRewardedAd; },
+  /// Opens one of Jabbo's own videos: the SDK allows videos, never links to other sites. LESSON is "3 Boxing Combos: Slow, Then Full Speed".
+  canWatch() { return !yt || !!yt.engagement?.openYTContent; },
+  watch() { if (yt) return quiet(yt.engagement.openYTContent({ id: LESSON, contentType: yt.engagement.ContentType?.VIDEO })); open('https://www.youtube.com/shorts/' + LESSON, '_blank', 'noopener'); },
   /// The break between two rounds. YouTube decides whether an ad appears; without one the next round starts at once.
   async between() { if (!yt?.ads?.requestInterstitialAd) return; try { await yt.ads.requestInterstitialAd(); } catch { } },
   async reward() { try { return await yt.ads.requestRewardedAd(REWARD) === true; } catch { return false; } },
@@ -497,10 +576,10 @@ class Sound {
 // main.js
 // Connects thumbs, rules, picture and sound. The fight starts as soon as the two boxers are loaded: no menu, no login.
 const TEXT = {
-  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
-  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', paused: '已暂停', broken: '这台设备无法显示游戏。' },
+  en: { left: 'LEFT', right: 'RIGHT', swipe: 'SWIPE', tap: 'TAP TO PUNCH', click: 'CLICK TO PUNCH', duck: 'SWIPE DOWN TO DUCK', duckKey: 'PRESS ↓ TO DUCK', back: 'HIT BACK!', counter: 'COUNTER!', level: n => `LEVEL ${n}`, best: 'NEW BEST!', more: n => n === 1 ? '1 MORE K.O. BEATS YOUR BEST' : `${n} MORE K.O.s BEAT YOUR BEST`, next: s => `NEXT ROUND ${s}`, returns: a => `${a} IS BACK`, block: 'BLOCKED', hits: n => `${n} HITS`, view: 'VIEW', views: ['RIGHT SHOULDER', 'LEFT SHOULDER', 'SIDE VIEW'], drag: 'DRAG THE BUTTON TO TURN', up: 'GET UP!', ad: 'Watch an ad, fight on', again: 'FIGHT AGAIN', watch: 'LEARN 3 REAL COMBOS WITH JABBO', paused: 'PAUSED', broken: 'This device cannot show the fight.' },
+  zh: { left: '左边', right: '右边', swipe: '右滑', tap: '点一下就出拳', click: '点一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反击！', counter: '反击命中！', level: n => `第 ${n} 关`, best: '新纪录！', more: n => `再多击倒 ${n} 个就破纪录`, next: s => `下一局难度 ${s}`, returns: a => `${a} 又来了`, block: '被挡住', hits: n => `${n} 连击`, view: '视角', views: ['右肩视角', '左肩视角', '侧面视角'], drag: '按住按钮拖动可转角度', up: '站起来！', ad: '看一段广告，接着打', again: '再打一局', watch: '看 Jabbo 教 3 个实战组合', paused: '已暂停', broken: '这台设备无法显示游戏。' },
 };
-TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
+TEXT.hant = { ...TEXT.zh, left: '左邊', right: '右邊', swipe: '右滑', tap: '點一下就出拳', click: '點一下就出拳', duck: '下滑躲拳', duckKey: '按 ↓ 躲拳', back: '反擊！', counter: '反擊命中！', level: n => `第 ${n} 關`, best: '新紀錄！', more: n => `再多擊倒 ${n} 個就破紀錄`, next: s => `下一局難度 ${s}`, returns: a => `${a} 又來了`, block: '被擋住', hits: n => `${n} 連擊`, view: '視角', views: ['右肩視角', '左肩視角', '側面視角'], drag: '按住按鈕拖動可轉角度', up: '站起來！', ad: '看一段廣告，接著打', again: '再打一局', watch: '看 Jabbo 教 3 個實戰組合', paused: '已暫停', broken: '這台裝置無法顯示遊戲。' };
 let T = TEXT.en;
 const $ = id => document.getElementById(id), set = (id, s) => { const e = $(id); if (e.textContent !== String(s)) e.textContent = s; }, query = new URLSearchParams(YT.inside ? '' : location.search), sound = new Sound();
 const arrow = '<svg viewBox="0 0 24 24"><path d="M12 3v15M5 12l7 7 7-7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -551,13 +630,13 @@ const game = {
   flash(c) { if (!c) return; const e = $('flash'); e.className = ''; void e.offsetWidth; e.className = c; },
   lost() {
     // the next round opens with another style and another difficulty
-    const f = this.fight, d = this.data, last = (d.who + f.foe.level - 1) % BOXERS; let w = (last + 1) % BOXERS; if (w === d.who) w = (w + 1) % BOXERS; d.who = w; d.extra = nextExtra(d.extra); this.save(); set('score', f.kos); set('line', this.newBest ? T.best : T.more(this.before + 1 - f.kos)); { const n = 1 + Math.min(4, Math.floor(d.extra / .4)); set('next', T.next('★'.repeat(n) + '☆'.repeat(5 - n))); } set('upTitle', T.up); set('upText', T.ad); set('again', T.again); $('up').hidden = this.revived || !YT.canReward(); $('over').hidden = false; $('up').disabled = $('again').disabled = true;
-    setTimeout(() => { if (!this.busy) $('up').disabled = $('again').disabled = false; }, 600);                // so that fast thumbs do not press a button by accident
+    const f = this.fight, d = this.data, last = (d.who + f.foe.level - 1) % BOXERS; let w = (last + 1) % BOXERS; if (w === d.who) w = (w + 1) % BOXERS; d.who = w; d.extra = nextExtra(d.extra); this.save(); set('score', f.kos); set('line', this.newBest ? T.best : T.more(this.before + 1 - f.kos)); { const n = 1 + Math.min(4, Math.floor(d.extra / .4)); set('next', T.next('★'.repeat(n) + '☆'.repeat(5 - n))); } set('upTitle', T.up); set('upText', T.ad); set('again', T.again); set('watch', '▶ ' + T.watch); $('watch').hidden = !YT.canWatch(); $('up').hidden = this.revived || !YT.canReward(); $('over').hidden = false; $('up').disabled = $('again').disabled = $('watch').disabled = true;
+    setTimeout(() => { if (!this.busy) $('up').disabled = $('again').disabled = $('watch').disabled = false; }, 600);                // so that fast thumbs do not press a button by accident
   },
   save() { YT.save({ v: 1, best: this.data.best, learned: this.data.learned, who: this.data.who, extra: this.data.extra, cam: this.data.cam }); },
   async again() { if (this.busy || !this.fight.over) return; this.lock(true); await YT.between(); this.lock(false); this.begin(); },
   async getUp() { if (this.busy || !this.fight.over || this.revived) return; this.lock(true); const ok = await YT.reward(); this.lock(false); if (!ok) return; this.revived = true; this.thud = null; $('over').hidden = true; this.fight.getUp(); },
-  lock(b) { this.busy = b; $('up').disabled = $('again').disabled = b; },
+  lock(b) { this.busy = b; $('up').disabled = $('again').disabled = $('watch').disabled = b; },
   pause() { this.paused = true; this.running = false; this.fight?.block(false); sound.hold(true); this.save(); set('paused', T.paused); $('paused').hidden = false; },
   resume() { this.paused = false; $('paused').hidden = true; sound.hold(false); this.go(); },
   go() { if (this.running || this.paused || !this.fight) return; this.running = true; this.last = undefined; requestAnimationFrame(t => this.frame(t)); },
@@ -580,7 +659,7 @@ function controls() {
   v.addEventListener('pointermove', e => { if (grip?.id !== e.pointerId) return; const x = e.clientX - grip.x, y = e.clientY - grip.y; if (!grip.turned && Math.hypot(x, y) < 8) return; grip.turned = true; stage?.turn(x * .009, y * .005); grip.x = e.clientX; grip.y = e.clientY; });
   const release = e => { if (grip?.id !== e.pointerId) return; v.turned = grip.turned; if (grip.turned) game.keepView(); grip = null; }; v.addEventListener('pointerup', release); v.addEventListener('pointercancel', release);
   v.addEventListener('click', () => { v.blur(); if (v.turned) { v.turned = false; return; } if (stage && game.fight) game.view((stage.mode + 1) % VIEWS.length); });
-  addEventListener('keyup', e => { if (e.code === 'Space') game.fight?.block(false); }); addEventListener('blur', () => { fingers.clear(); blocker = null; game.fight?.block(false); }); $('again').addEventListener('click', () => { sound.wake(); game.again(); }); $('up').addEventListener('click', () => { sound.wake(); game.getUp(); });
+  addEventListener('keyup', e => { if (e.code === 'Space') game.fight?.block(false); }); addEventListener('blur', () => { fingers.clear(); blocker = null; game.fight?.block(false); }); $('watch').addEventListener('click', () => { $('watch').blur(); if (!game.busy) YT.watch(); }); $('again').addEventListener('click', () => { sound.wake(); game.again(); }); $('up').addEventListener('click', () => { sound.wake(); game.getUp(); });
 }
 
 let stage;
